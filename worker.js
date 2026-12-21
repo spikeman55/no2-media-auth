@@ -1,26 +1,14 @@
-// Define your OAuth credentials and the target server.
-// Values are pulled from the wrangler.toml file and Cloudflare secrets.
-const CLIENT_ID = env.DISCORD_CLIENT_ID;
-const CLIENT_SECRET = env.DISCORD_CLIENT_SECRET; // This will be a Cloudflare Secret
-const REDIRECT_URI = env.DISCORD_REDIRECT_URI;
-const GUILD_ID = env.GUILD_ID;
-
-// A simple function to generate a random string for the OAuth 'state' parameter.
 function generateState() {
   return crypto.randomUUID();
 }
 
-// This function fetches the user's roles from the specified Discord server.
 async function fetchRoles(accessToken, guildId) {
   const response = await fetch(
     `https://discord.com/api/v10/users/@me/guilds/${guildId}/member`,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    }
+    { headers: { Authorization: `Bearer ${accessToken}` } }
   );
 
   if (!response.ok) {
-    // If the user is not a member, Discord returns a 404.
     if (response.status === 404) {
       return { error: "You are not a member of this server." };
     }
@@ -28,23 +16,26 @@ async function fetchRoles(accessToken, guildId) {
   }
 
   const memberData = await response.json();
-  // The 'roles' field is an array of role IDs (strings).
   return { roles: memberData.roles || [], user: memberData.user };
 }
 
 export default {
   async fetch(request, env, ctx) {
+    // env is only available inside this function
+    const CLIENT_ID = env.DISCORD_CLIENT_ID;
+    const CLIENT_SECRET = env.DISCORD_CLIENT_SECRET;
+    const REDIRECT_URI = env.DISCORD_REDIRECT_URI;
+    const GUILD_ID = env.GUILD_ID;
+
     const url = new URL(request.url);
 
-    // --- Route: Home Page ---
-    // Shows the "Login with Discord" button.
+    // --- Home page ---
     if (url.pathname === "/") {
-      const state = generateState(); // Create a state token for security
+      const state = generateState();
       const authUrl = new URL("https://discord.com/api/oauth2/authorize");
       authUrl.searchParams.set("client_id", CLIENT_ID);
       authUrl.searchParams.set("redirect_uri", REDIRECT_URI);
       authUrl.searchParams.set("response_type", "code");
-      // Request the critical 'guilds.members.read' scope to read roles[reference:3].
       authUrl.searchParams.set("scope", "identify guilds.members.read");
       authUrl.searchParams.set("state", state);
 
@@ -64,15 +55,13 @@ export default {
       );
     }
 
-    // --- Route: OAuth Callback ---
-    // This is where Discord sends the user back after they approve.
+    // --- OAuth callback ---
     if (url.pathname === "/api/auth/callback") {
       const code = url.searchParams.get("code");
       if (!code) {
         return new Response("Missing authorization code.", { status: 400 });
       }
 
-      // Exchange the authorization code for an access token.
       const tokenResponse = await fetch("https://discord.com/api/oauth2/token", {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -92,7 +81,6 @@ export default {
       const tokenData = await tokenResponse.json();
       const accessToken = tokenData.access_token;
 
-      // Store the token in a secure, HttpOnly cookie for the session.
       const response = new Response(null, {
         status: 302,
         headers: { Location: "/dashboard" },
@@ -104,8 +92,7 @@ export default {
       return response;
     }
 
-    // --- Route: Protected Dashboard ---
-    // Shows the user's roles if they are logged in.
+    // --- Dashboard ---
     if (url.pathname === "/dashboard") {
       const cookieHeader = request.headers.get("Cookie") || "";
       const tokenCookie = cookieHeader
@@ -113,7 +100,7 @@ export default {
         .find((c) => c.trim().startsWith("access_token="));
 
       if (!tokenCookie) {
-        return Response.redirect("/", 302); // Not logged in
+        return Response.redirect("/", 302);
       }
 
       const accessToken = tokenCookie.split("=")[1];
@@ -138,7 +125,7 @@ export default {
           <head><title>Your Roles</title></head>
           <body style="font-family: sans-serif; padding: 2rem;">
             <h1>Welcome, ${result.user?.username || "User"}!</h1>
-            <p>Your roles in the No.2 Media server (ID: ${GUILD_ID}):</p>
+            <p>Your roles in the No.2 Media server:</p>
             <ul>${roleList}</ul>
             <p><a href="/">Home</a></p>
           </body>
@@ -147,7 +134,6 @@ export default {
       );
     }
 
-    // Return a 404 for any other path
     return new Response("Not found", { status: 404 });
   },
 };

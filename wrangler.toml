@@ -4,5 +4,5 @@ compatibility_date = "2024-11-01"
 
 [vars]
 DISCORD_CLIENT_ID = "1584584700440088608"
-DISCORD_REDIRECT_URI = "http://localhost:8787/api/auth/callback"
+DISCORD_REDIRECT_URI = "https://no2-media-auth.YOUR-SUBDOMAIN.workers.dev/api/auth/callback"
 GUILD_ID = "1429761088601194518"

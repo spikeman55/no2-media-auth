@@ -940,7 +940,11 @@ export default {
     if (path === "/submit") return html(submitPage());
     if (path === "/staff" || path === "/login") {
       const auth = await getAuthState(request, env);
-      return auth.authenticated ? Response.redirect("/admin", 302) : html(staffLoginPage());
+      if (auth.authenticated) {
+        const target = new URL("/admin", request.url).toString();
+        return Response.redirect(target, 302);
+      }
+      return html(staffLoginPage());
     }
     if (path === "/admin" || path === "/studio") {
       const auth = await getAuthState(request, env);

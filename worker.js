@@ -83,23 +83,39 @@ function splitList(value) {
   return String(value || "").split(",").map(s => s.trim().toUpperCase()).filter(Boolean);
 }
 
+function resolveGuildId(env) {
+  const raw = String(env.GUILD_ID || "").trim();
+  if (/^\d{17,20}$/.test(raw)) return raw;
+  return DEFAULT_GUILD_ID;
+}
+
 // ---------- Discord ----------
 async function discordMemberFromToken(accessToken, guildId) {
   const clean = String(accessToken || "").trim();
   if (!clean) return { error: "no_token", status: 401 };
   try {
-    const res = await fetch(`https://discord.com/api/v10/users/@me/guilds/${guildId}/member`, {
-      headers: { Authorization: `Bearer ${clean}` },
+    const url = `https://discord.com/api/v10/users/@me/guilds/${guildId}/member`;
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${clean}`,
+        "Cache-Control": "no-cache",
+      },
+      cf: { cacheTtl: 0 },
     });
+    const text = await res.text();
+    let body = null;
+    try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+
     if (!res.ok) {
       return {
-        error: res.status === 404 ? "not_in_server" : res.status === 401 ? "invalid_token" : "discord_error",
+        error: res.status === 404 ? "not_in_server" : res.status === 401 ? "invalid_token" : res.status === 403 ? "missing_scope" : "discord_error",
         status: res.status,
+        body,
       };
     }
-    return { member: await res.json() };
+    return { member: body };
   } catch (e) {
-    return { error: "network_error", status: 500 };
+    return { error: "network_error", status: 500, body: String(e) };
   }
 }
 
@@ -146,8 +162,14 @@ async function getAuthState(request, env) {
     return { authenticated: false, inServer: false, isOfficer: false, isTeam: false, isUploader: false };
   }
 
-  const guildId = env.GUILD_ID || DEFAULT_GUILD_ID;
-  const result = await discordMemberFromToken(token, guildId);
+  const guildId = resolveGuildId(env);
+  let result = await discordMemberFromToken(token, guildId);
+
+  // Fallback to DEFAULT_GUILD_ID if custom env GUILD_ID failed with 404
+  if (result.error && result.status === 404 && guildId !== DEFAULT_GUILD_ID) {
+    guildId = DEFAULT_GUILD_ID;
+    result = await discordMemberFromToken(token, guildId);
+  }
 
   if (result.error) {
     if (result.status === 401 || result.status === 400) {
@@ -160,6 +182,8 @@ async function getAuthState(request, env) {
       isTeam: false,
       isUploader: false,
       error: result.error,
+      errorStatus: result.status,
+      checkedGuildId: guildId,
       checkedAt: new Date().toISOString(),
     };
   }
@@ -297,16 +321,21 @@ function accessDeniedPage(auth, message) {
   const avatarUrl = auth.user && auth.user.avatar
     ? `https://cdn.discordapp.com/avatars/${auth.user.id}/${auth.user.avatar}.png?size=128`
     : "https://cdn.discordapp.com/embed/avatars/0.png";
+  const debug = auth.error ? `Discord status: ${auth.errorStatus || ""} (${auth.error}) • Checked guild: ${auth.checkedGuildId || DEFAULT_GUILD_ID}` : "";
 
   const body = `<main class="wrap" style="flex:1;display:flex;align-items:center;justify-content:center;padding:2.5rem 1rem;">
-    <div style="max-width:500px;width:100%;background:#fff;border:1px solid var(--border);border-radius:18px;padding:2.2rem;text-align:center;box-shadow:var(--shadow);">
+    <div style="max-width:520px;width:100%;background:#fff;border:1px solid var(--border);border-radius:18px;padding:2.2rem;text-align:center;box-shadow:var(--shadow);">
       <img src="${avatarUrl}" alt="Avatar" style="width:64px;height:64px;border-radius:50%;border:2px solid var(--brand);object-fit:cover;margin-bottom:.75rem;">
       <h1 style="margin:0 0 .4rem;font-size:1.45rem;color:var(--danger);">Access Restricted</h1>
-      <p style="margin:0 0 1.2rem;color:var(--muted);font-size:.94rem;">${esc(message)}</p>
-      <p style="margin:0 0 1.4rem;font-size:.82rem;color:var(--muted);">Signed in as <strong>${esc(displayName)}</strong> (${esc(auth.user ? auth.user.id : "")})</p>
+      <p style="margin:0 0 1rem;color:var(--muted);font-size:.94rem;">${esc(message)}</p>
+      ${auth.user ? `<p style="margin:0 0 .5rem;font-size:.82rem;color:var(--muted);">Signed in as <strong>${esc(displayName)}</strong> (${esc(auth.user.id)})</p>` : ""}
+      ${debug ? `<p style="margin:0 0 1rem;font-size:.75rem;color:var(--muted);">${esc(debug)}</p>` : ""}
+      <div style="background:var(--brand-soft);padding:.75rem;border-radius:10px;font-size:.82rem;color:var(--muted);margin-bottom:1.2rem;">
+        If you recently changed your roles or rejoined the server, clear your session and log in again with Discord.
+      </div>
       <div style="display:flex;gap:.6rem;justify-content:center;flex-wrap:wrap;">
-        <a href="/submit" class="btn btn-primary">Check Again</a>
-        <a href="/api/auth/logout" class="btn btn-danger">Switch Discord Account</a>
+        <a href="/api/auth/reauth" class="btn btn-primary">Re-login with Discord</a>
+        <a href="/api/auth/logout" class="btn btn-danger">Log Out</a>
       </div>
     </div>
   </main>`;
@@ -501,7 +530,7 @@ function adminPage(auth) {
     : "https://cdn.discordapp.com/embed/avatars/0.png";
 
   const body = `
-  <div class="revoked-overlay" id="revokedOverlay"><div style="max-width:440px;background:#fff;border-radius:16px;padding:2rem;text-align:center;box-shadow:var(--shadow);"><h2 style="margin:0 0 .5rem;color:var(--danger);">Access Revoked</h2><p style="margin:0 0 1.25rem;color:var(--muted);">Your Discord roles no longer allow Studio access.</p><a href="/api/auth/logout" class="btn btn-primary">Log Out</a></div></div>
+  <div class="revoked-overlay" id="revokedOverlay"><div style="max-width:440px;background:#fff;border-radius:16px;padding:2rem;text-align:center;box-shadow:var(--shadow);"><h2 style="margin:0 0 .5rem;color:var(--danger);">Access Revoked</h2><p style="margin:0 0 1.25rem;color:var(--muted);">Your Discord roles no longer allow Studio access.</p><a href="/api/auth/reauth" class="btn btn-primary">Re-login</a></div></div>
   <div style="background:#fff;border-bottom:1px solid var(--border);padding:.75rem 0;">
     <div class="wrap" style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
       <div style="display:flex;align-items:center;gap:.65rem;background:var(--brand-soft);border:1px solid var(--border);padding:.35rem .8rem .35rem .4rem;border-radius:999px;">
@@ -511,6 +540,7 @@ function adminPage(auth) {
       <div style="display:flex;gap:.5rem;flex-wrap:wrap;">
         <button class="btn btn-sm" onclick="forceRoleCheck()">Refresh Roles</button>
         <a href="/submit" class="btn btn-sm">Submit Page</a>
+        <a href="/api/auth/reauth" class="btn btn-sm">Re-login</a>
         <a href="/api/auth/logout" class="btn btn-danger btn-sm">Log Out</a>
       </div>
     </div>
@@ -737,7 +767,7 @@ function friendlyErrorPage(err) {
         <pre style="text-align:left;background:#f1f5f9;padding:.75rem;border-radius:8px;font-size:.78rem;overflow:auto;">${esc(err && err.message ? err.message : String(err || "Unknown error"))}</pre>
         <div style="display:flex;gap:.6rem;justify-content:center;margin-top:1rem;">
           <a href="/" class="btn btn-primary">Home</a>
-          <a href="/api/auth/logout" class="btn">Log Out</a>
+          <a href="/api/auth/reauth" class="btn">Re-login</a>
         </div>
       </div>
     </main>
@@ -755,6 +785,31 @@ export default {
       const CLIENT_SECRET = env.DISCORD_CLIENT_SECRET;
       const REDIRECT_URI = env.DISCORD_REDIRECT_URI;
 
+      // Force fresh login / re-auth
+      if (path === "/api/auth/reauth") {
+        if (!CLIENT_ID || !REDIRECT_URI) {
+          return html(friendlyErrorPage("DISCORD_CLIENT_ID and DISCORD_REDIRECT_URI must be configured in Cloudflare Worker variables."), 500);
+        }
+        const state = crypto.randomUUID();
+        const authUrl = new URL("https://discord.com/api/oauth2/authorize");
+        authUrl.searchParams.set("client_id", CLIENT_ID);
+        authUrl.searchParams.set("redirect_uri", REDIRECT_URI);
+        authUrl.searchParams.set("response_type", "code");
+        authUrl.searchParams.set("scope", "identify guilds guilds.members.read");
+        authUrl.searchParams.set("prompt", "consent");
+        authUrl.searchParams.set("state", state);
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: authUrl.toString(),
+            "Set-Cookie": [
+              `no2_oauth_state=${state}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600`,
+              `no2_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`,
+            ].join(", "),
+          },
+        });
+      }
+
       // OAuth Login
       if (path === "/api/auth/login") {
         if (!CLIENT_ID || !REDIRECT_URI) {
@@ -765,7 +820,8 @@ export default {
         authUrl.searchParams.set("client_id", CLIENT_ID);
         authUrl.searchParams.set("redirect_uri", REDIRECT_URI);
         authUrl.searchParams.set("response_type", "code");
-        authUrl.searchParams.set("scope", "identify guilds.members.read");
+        authUrl.searchParams.set("scope", "identify guilds guilds.members.read");
+        authUrl.searchParams.set("prompt", "consent");
         authUrl.searchParams.set("state", state);
         return new Response(null, {
           status: 302,
@@ -799,7 +855,7 @@ export default {
         const tokenData = await tokenRes.json();
 
         let dest = "/submit";
-        const guildId = env.GUILD_ID || DEFAULT_GUILD_ID;
+        const guildId = resolveGuildId(env);
         const memberRes = await discordMemberFromToken(tokenData.access_token, guildId);
         if (!memberRes.error) {
           const roles = memberRes.member.roles || [];
@@ -1069,7 +1125,7 @@ export default {
       if (path === "/admin" || path === "/studio" || path === "/staff") {
         const auth = await getAuthState(request, env);
         if (!auth.authenticated) return html(loginGatePage("Please sign in with Discord to access the Officer / Uploader Studio."));
-        if (!auth.inServer) return html(accessDeniedPage(auth, "You are not in the No.2 Group Discord server."));
+        if (!auth.inServer) return html(accessDeniedPage(auth, "Discord did not confirm your membership in the No.2 Group server. Your session may be outdated or you need to re-authorize."));
         return html(adminPage(auth));
       }
 
@@ -1077,12 +1133,12 @@ export default {
       if (path === "/" || path === "/submit") {
         const auth = await getAuthState(request, env);
         if (!auth.authenticated) return html(loginGatePage());
-        if (!auth.inServer) return html(accessDeniedPage(auth, "You must be in the No.2 Group Discord server to access this portal."));
+        if (!auth.inServer) return html(accessDeniedPage(auth, "Discord did not confirm your membership in the No.2 Group server. Your session may be outdated or you need to re-authorize."));
         if (!auth.isTeam) return html(accessDeniedPage(auth, "Your Discord account is not listed on the Media Team roster. Contact Directorship or a Media Officer to be added."));
         return html(submitPage(auth));
       }
 
-      // Any other route -> login gate or submit
+      // Any other route -> login gate
       return html(loginGatePage());
     } catch (err) {
       return html(friendlyErrorPage(err), 500);

@@ -1,5 +1,5 @@
 // ============================================================
-// NO.2 GROUP MEDIA TEAM — CLOUDFLARE WORKER (CLEAN FOUNDATION)
+// NO.2 GROUP MEDIA TEAM — CLOUDFLARE WORKER
 // Discord OAuth + Supabase + ImgBB + Submission/Review/Upload
 // ============================================================
 
@@ -38,7 +38,6 @@ const DEFAULT_SUPABASE_URL = "https://boweiskkzqenllfjegby.supabase.co";
 const DEFAULT_SUPABASE_KEY = "sb_publishable_Gu6f9RfESd4mr7AjcU3ZyA_xnJsgIQo";
 const DEFAULT_IMGBB_KEY = "7f7b8cdbbdec50da36620b16c4addeba";
 
-// ---------- Helpers ----------
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
     status,
@@ -70,10 +69,7 @@ function esc(s) {
 
 function getCookie(request, name) {
   const raw = request.headers.get("Cookie") || "";
-  const found = raw
-    .split(";")
-    .map((c) => c.trim())
-    .find((c) => c.startsWith(name + "="));
+  const found = raw.split(";").map(c => c.trim()).find(c => c.startsWith(name + "="));
   return found ? found.slice(name.length + 1) : null;
 }
 
@@ -85,27 +81,18 @@ function roleLabel(roleId) {
 }
 
 function splitList(value) {
-  return String(value || "")
-    .split(",")
-    .map((s) => s.trim().toUpperCase())
-    .filter(Boolean);
+  return String(value || "").split(",").map(s => s.trim().toUpperCase()).filter(Boolean);
 }
 
 // ---------- Discord ----------
 async function discordMemberFromToken(accessToken, guildId) {
   if (!accessToken) return { error: "no_token", status: 401 };
-  const res = await fetch(
-    `https://discord.com/api/v10/users/@me/guilds/${guildId}/member`,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      cf: { cacheTtl: 0 },
-    }
-  );
+  const res = await fetch(`https://discord.com/api/v10/users/@me/guilds/${guildId}/member`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cf: { cacheTtl: 0 },
+  });
   if (!res.ok) {
-    return {
-      error: res.status === 404 ? "not_in_server" : "discord_error",
-      status: res.status,
-    };
+    return { error: res.status === 404 ? "not_in_server" : "discord_error", status: res.status };
   }
   return { member: await res.json() };
 }
@@ -113,10 +100,7 @@ async function discordMemberFromToken(accessToken, guildId) {
 // ---------- Supabase ----------
 function sbConfig(env) {
   const url = (env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/$/, "");
-  const key =
-    env.SUPABASE_SERVICE_ROLE_KEY ||
-    env.SUPABASE_ANON_KEY ||
-    DEFAULT_SUPABASE_KEY;
+  const key = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_KEY;
   return { url, key };
 }
 
@@ -132,11 +116,7 @@ async function sbFetch(env, path, options = {}) {
   });
   const text = await res.text();
   let data = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = text;
-  }
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   return res.ok
     ? { ok: true, status: res.status, data }
     : { ok: false, status: res.status, data };
@@ -144,10 +124,7 @@ async function sbFetch(env, path, options = {}) {
 
 async function getPersonnelByDiscordId(env, discordId) {
   if (!discordId) return null;
-  const res = await sbFetch(
-    env,
-    `personnel?discord_id=eq.${encodeURIComponent(discordId)}&select=*`
-  );
+  const res = await sbFetch(env, `personnel?discord_id=eq.${encodeURIComponent(discordId)}&select=*`);
   if (res.ok && Array.isArray(res.data) && res.data.length) return res.data[0];
   return null;
 }
@@ -155,62 +132,35 @@ async function getPersonnelByDiscordId(env, discordId) {
 // ---------- Auth State ----------
 async function getAuthState(request, env) {
   const token = getCookie(request, "no2_session");
-  if (!token) {
-    return { authenticated: false, isOfficer: false, isTeam: false, isUploader: false };
-  }
+  if (!token) return { authenticated: false, isOfficer: false, isTeam: false, isUploader: false };
 
   const guildId = env.GUILD_ID || DEFAULT_GUILD_ID;
   const result = await discordMemberFromToken(token, guildId);
 
   if (result.error) {
     if (result.status === 401) {
-      return {
-        authenticated: false,
-        inServer: false,
-        isOfficer: false,
-        isTeam: false,
-        isUploader: false,
-        error: "token_expired",
-      };
+      return { authenticated: false, inServer: false, isOfficer: false, isTeam: false, isUploader: false, error: "token_expired" };
     }
-    return {
-      authenticated: true,
-      inServer: false,
-      isOfficer: false,
-      isTeam: false,
-      isUploader: false,
-      error: result.error,
-      checkedAt: new Date().toISOString(),
-    };
+    return { authenticated: true, inServer: false, isOfficer: false, isTeam: false, isUploader: false, error: result.error, checkedAt: new Date().toISOString() };
   }
 
   const roles = result.member.roles || [];
-  const matchedOfficerRoles = roles.filter((r) => OFFICER_ROLE_IDS.includes(r));
+  const matchedOfficerRoles = roles.filter(r => OFFICER_ROLE_IDS.includes(r));
   const isOfficer = matchedOfficerRoles.length > 0;
   const u = result.member.user || {};
   const personnel = await getPersonnelByDiscordId(env, u.id);
 
   const isUploader = !!(personnel && personnel.is_uploader);
-  const teamRoleIds = [
-    env.SENIOR_ROLE_ID,
-    env.EDITOR_ROLE_ID,
-    env.PHOTOGRAPHER_ROLE_ID,
-  ].filter(Boolean);
-  const isTeam =
-    isOfficer ||
-    !!personnel ||
-    roles.some((r) => teamRoleIds.includes(r));
+  const teamRoleIds = [env.SENIOR_ROLE_ID, env.EDITOR_ROLE_ID, env.PHOTOGRAPHER_ROLE_ID].filter(Boolean);
+  const isTeam = isOfficer || !!personnel || roles.some(r => teamRoleIds.includes(r));
 
   const primaryOfficer =
-    matchedOfficerRoles.find(
-      (r) => r === ROLE_IDS.MEDIA_SUPERVISOR || r === ROLE_IDS.MEDIA_DIRECTOR
-    ) ||
-    matchedOfficerRoles.find((r) => r === ROLE_IDS.DIRECTORSHIP) ||
-    matchedOfficerRoles.find((r) => r === ROLE_IDS.ASST_MEDIA_DIRECTOR) ||
-    matchedOfficerRoles.find((r) => r === ROLE_IDS.MEDIA_OFFICER) ||
-    matchedOfficerRoles.find((r) => r === ROLE_IDS.DEPUTY_MEDIA_OFFICER) ||
-    matchedOfficerRoles[0] ||
-    null;
+    matchedOfficerRoles.find(r => r === ROLE_IDS.MEDIA_SUPERVISOR || r === ROLE_IDS.MEDIA_DIRECTOR) ||
+    matchedOfficerRoles.find(r => r === ROLE_IDS.DIRECTORSHIP) ||
+    matchedOfficerRoles.find(r => r === ROLE_IDS.ASST_MEDIA_DIRECTOR) ||
+    matchedOfficerRoles.find(r => r === ROLE_IDS.MEDIA_OFFICER) ||
+    matchedOfficerRoles.find(r => r === ROLE_IDS.DEPUTY_MEDIA_OFFICER) ||
+    matchedOfficerRoles[0] || null;
 
   return {
     authenticated: true,
@@ -219,7 +169,7 @@ async function getAuthState(request, env) {
     isTeam,
     isUploader,
     matchedOfficerRoles,
-    canSeeAllWings: matchedOfficerRoles.some((r) => ALL_WINGS_ROLES.includes(r)),
+    canSeeAllWings: matchedOfficerRoles.some(r => ALL_WINGS_ROLES.includes(r)),
     primaryOfficerRole: primaryOfficer,
     primaryOfficerLabel: primaryOfficer ? roleLabel(primaryOfficer) : null,
     roles,
@@ -241,77 +191,31 @@ async function requireOfficer(request, env) {
 
 async function requireUploaderOrOfficer(request, env) {
   const auth = await getAuthState(request, env);
-  return auth.authenticated && (auth.isUploader || auth.isOfficer)
-    ? { ok: true, auth }
-    : { ok: false, auth };
+  return auth.authenticated && (auth.isUploader || auth.isOfficer) ? { ok: true, auth } : { ok: false, auth };
 }
 
-// ---------- Shared Styles ----------
+// ---------- Styles ----------
 function publicStyles() {
-  return `
-  <style>
-    :root {
-      --brand: #7bb2d6; --brand-dark: #4e89b0; --brand-deep: #28546f; --brand-soft: #eef6fb;
-      --surface: #fff; --bg: #f5f8fc; --text: #152331; --muted: #5d7082; --border: #d9e6f2;
-      --danger: #b42318; --danger-soft: #fef3f2; --ok: #166534; --ok-soft: #dcfce7;
-      --warn: #92400e; --warn-soft: #fef3c7; --shadow: 0 10px 30px rgba(21,35,49,.06);
-    }
-    * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; }
-    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.55; min-height: 100dvh; display: flex; flex-direction: column; }
-    a { color: inherit; }
-    .wrap { width: 100%; max-width: 1120px; margin: 0 auto; padding: 0 1.25rem; }
-    .site-header { position: sticky; top: 0; z-index: 50; background: rgba(255,255,255,.94); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
-    .header-inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .85rem 0; flex-wrap: wrap; }
-    .brand { display: flex; align-items: center; gap: .75rem; text-decoration: none; }
-    .brand img { height: 42px; width: auto; display: block; }
-    .brand-text { display: flex; flex-direction: column; line-height: 1.15; }
-    .brand-title { font-weight: 800; font-size: 1rem; letter-spacing: .04em; text-transform: uppercase; }
-    .brand-sub { font-size: .7rem; font-weight: 700; color: var(--brand-dark); letter-spacing: .12em; text-transform: uppercase; }
-    .nav { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; }
-    .nav a { text-decoration: none; font-weight: 600; font-size: .92rem; padding: .45rem .8rem; border-radius: 8px; color: var(--muted); }
-    .nav a:hover { color: var(--text); background: var(--brand-soft); }
-    .nav a.active { color: var(--brand-deep); background: var(--brand-soft); font-weight: 700; }
-    .btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; padding: .7rem 1.3rem; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-weight: 700; font-size: .9rem; text-decoration: none; cursor: pointer; }
-    .btn:hover { background: #f1f6fb; }
-    .btn-primary { background: var(--brand); border-color: var(--brand); color: #0c2233; }
-    .btn-primary:hover { background: var(--brand-dark); color: #fff; }
-    .btn-ok { background: var(--ok-soft); border-color: #bbf7d0; color: var(--ok); }
-    .btn-danger { background: var(--danger-soft); border-color: #fecdca; color: var(--danger); }
-    .btn-sm { padding: .4rem .75rem; font-size: .78rem; }
-    .btn:disabled { opacity: .4; cursor: not-allowed; }
-    .hero { background: linear-gradient(160deg,#fff 0%,var(--brand-soft) 100%); border: 1px solid var(--border); border-radius: 18px; padding: 3rem 2rem; text-align: center; box-shadow: var(--shadow); margin: 2rem 0; }
-    .hero img { height: 82px; margin-bottom: 1rem; }
-    .hero h1 { font-family: Georgia, 'Times New Roman', serif; font-size: clamp(2rem,4vw,2.9rem); margin: 0 0 .65rem; }
-    .hero p { max-width: 680px; margin: 0 auto 1.5rem; color: var(--muted); font-size: 1.02rem; }
-    .hero-actions { display: flex; justify-content: center; gap: .8rem; flex-wrap: wrap; }
-    .section-title { margin: 2rem 0 1rem; font-size: 1.3rem; }
-    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit,minmax(240px,1fr)); gap: 1.2rem; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit,minmax(300px,1fr)); gap: 1.2rem; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 1.5rem; box-shadow: var(--shadow); }
-    .card h3 { margin: 0 0 .45rem; font-size: 1.05rem; }
-    .card p, .card li { color: var(--muted); font-size: .92rem; }
-    .wing-badge { display: inline-block; padding: .2rem .65rem; border-radius: 999px; font-size: .74rem; font-weight: 800; background: var(--brand-soft); color: var(--brand-deep); border: 1px solid var(--border); }
-    .badge { display: inline-block; padding: .18rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 800; text-transform: uppercase; }
-    .badge-live { background: var(--ok-soft); color: var(--ok); }
-    .badge-info { background: #e0f2fe; color: #075985; }
-    .badge-warn { background: var(--warn-soft); color: var(--warn); }
-    .badge-danger { background: var(--danger-soft); color: var(--danger); }
-    .site-footer { margin-top: auto; border-top: 1px solid var(--border); background: var(--surface); padding: 1.35rem 0; color: var(--muted); font-size: .85rem; }
-    .footer-inner { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-    label { display: block; font-size: .82rem; font-weight: 700; margin-bottom: .35rem; }
-    input[type="text"], input[type="url"], input[type="number"], select, textarea { width: 100%; padding: .68rem .85rem; border: 1px solid var(--border); border-radius: 8px; font-family: inherit; font-size: .92rem; background: #fff; color: var(--text); }
-    .field { margin-bottom: 1rem; }
-    .checkbox-row { display: flex; align-items: flex-start; gap: .55rem; margin-bottom: .55rem; font-size: .9rem; }
-    .checkbox-row input { margin-top: .2rem; }
-    .toast { position: fixed; top: 1rem; right: 1rem; z-index: 3000; padding: .75rem 1.1rem; border-radius: 10px; font-weight: 700; font-size: .88rem; display: none; max-width: 360px; }
-    .toast.show { display: block; }
-    .toast.ok { background: var(--ok); color: #fff; }
-    .toast.err { background: var(--danger); color: #fff; }
-    .info-box { background: var(--brand-soft); border: 1px solid var(--border); border-left: 4px solid var(--brand); border-radius: 10px; padding: 1rem 1.15rem; font-size: .92rem; }
-    .row-item { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .85rem 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-    .row-item:last-child { border-bottom: none; }
-    .thumb { width: 84px; height: 58px; border-radius: 6px; object-fit: cover; border: 1px solid var(--border); background: var(--brand-soft); display: flex; align-items: center; justify-content: center; font-size: .65rem; font-weight: 800; color: var(--brand-deep); flex-shrink: 0; }
+  return `<style>
+    :root{--brand:#7bb2d6;--brand-dark:#4e89b0;--brand-deep:#28546f;--brand-soft:#eef6fb;--surface:#fff;--bg:#f5f8fc;--text:#152331;--muted:#5d7082;--border:#d9e6f2;--danger:#b42318;--danger-soft:#fef3f2;--ok:#166534;--ok-soft:#dcfce7;--warn:#92400e;--warn-soft:#fef3c7;--shadow:0 10px 30px rgba(21,35,49,.06)}
+    *{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:'Inter',-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.55;min-height:100dvh;display:flex;flex-direction:column}a{color:inherit}
+    .wrap{width:100%;max-width:1120px;margin:0 auto;padding:0 1.25rem}
+    .site-header{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.94);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+    .header-inner{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.85rem 0;flex-wrap:wrap}
+    .brand{display:flex;align-items:center;gap:.75rem;text-decoration:none}.brand img{height:42px;width:auto;display:block}.brand-text{display:flex;flex-direction:column;line-height:1.15}.brand-title{font-weight:800;font-size:1rem;letter-spacing:.04em;text-transform:uppercase}.brand-sub{font-size:.7rem;font-weight:700;color:var(--brand-dark);letter-spacing:.12em;text-transform:uppercase}
+    .nav{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}.nav a{text-decoration:none;font-weight:600;font-size:.92rem;padding:.45rem .8rem;border-radius:8px;color:var(--muted)}.nav a:hover{color:var(--text);background:var(--brand-soft)}.nav a.active{color:var(--brand-deep);background:var(--brand-soft);font-weight:700}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;padding:.7rem 1.3rem;border-radius:9px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-weight:700;font-size:.9rem;text-decoration:none;cursor:pointer}.btn:hover{background:#f1f6fb}.btn-primary{background:var(--brand);border-color:var(--brand);color:#0c2233}.btn-primary:hover{background:var(--brand-dark);color:#fff}.btn-ok{background:var(--ok-soft);border-color:#bbf7d0;color:var(--ok)}.btn-danger{background:var(--danger-soft);border-color:#fecdca;color:var(--danger)}.btn-sm{padding:.4rem .75rem;font-size:.78rem}.btn:disabled{opacity:.4;cursor:not-allowed}
+    .hero{background:linear-gradient(160deg,#fff 0%,var(--brand-soft) 100%);border:1px solid var(--border);border-radius:18px;padding:3rem 2rem;text-align:center;box-shadow:var(--shadow);margin:2rem 0}.hero img{height:82px;margin-bottom:1rem}.hero h1{font-family:Georgia,'Times New Roman',serif;font-size:clamp(2rem,4vw,2.9rem);margin:0 0 .65rem}.hero p{max-width:680px;margin:0 auto 1.5rem;color:var(--muted);font-size:1.02rem}.hero-actions{display:flex;justify-content:center;gap:.8rem;flex-wrap:wrap}
+    .section-title{margin:2rem 0 1rem;font-size:1.3rem}.grid-3{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1.2rem}.grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1.2rem}
+    .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1.5rem;box-shadow:var(--shadow)}.card h3{margin:0 0 .45rem;font-size:1.05rem}.card p,.card li{color:var(--muted);font-size:.92rem}
+    .wing-badge{display:inline-block;padding:.2rem .65rem;border-radius:999px;font-size:.74rem;font-weight:800;background:var(--brand-soft);color:var(--brand-deep);border:1px solid var(--border)}
+    .badge{display:inline-block;padding:.18rem .55rem;border-radius:999px;font-size:.72rem;font-weight:800;text-transform:uppercase}.badge-live{background:var(--ok-soft);color:var(--ok)}.badge-info{background:#e0f2fe;color:#075985}.badge-warn{background:var(--warn-soft);color:var(--warn)}.badge-danger{background:var(--danger-soft);color:var(--danger)}
+    .site-footer{margin-top:auto;border-top:1px solid var(--border);background:var(--surface);padding:1.35rem 0;color:var(--muted);font-size:.85rem}.footer-inner{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+    label{display:block;font-size:.82rem;font-weight:700;margin-bottom:.35rem}input[type="text"],input[type="url"],input[type="number"],select,textarea{width:100%;padding:.68rem .85rem;border:1px solid var(--border);border-radius:8px;font-family:inherit;font-size:.92rem;background:#fff;color:var(--text)}.field{margin-bottom:1rem}
+    .checkbox-row{display:flex;align-items:flex-start;gap:.55rem;margin-bottom:.55rem;font-size:.9rem}.checkbox-row input{margin-top:.2rem}
+    .toast{position:fixed;top:1rem;right:1rem;z-index:3000;padding:.75rem 1.1rem;border-radius:10px;font-weight:700;font-size:.88rem;display:none;max-width:360px}.toast.show{display:block}.toast.ok{background:var(--ok);color:#fff}.toast.err{background:var(--danger);color:#fff}
+    .row-item{display:flex;justify-content:space-between;align-items:center;gap:.75rem;padding:.85rem 0;border-bottom:1px solid var(--border);flex-wrap:wrap}.row-item:last-child{border-bottom:none}
+    .thumb{width:84px;height:58px;border-radius:6px;object-fit:cover;border:1px solid var(--border);background:var(--brand-soft);display:flex;align-items:center;justify-content:center;font-size:.65rem;font-weight:800;color:var(--brand-deep);flex-shrink:0}
   </style>`;
 }
 
@@ -331,7 +235,7 @@ function publicFooter() {
   <script>document.addEventListener('keydown',function(e){if(e.shiftKey&&(e.key==='A'||e.key==='a')){if(!/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||'')){window.location.href='/staff';}}});</script>`;
 }
 
-// ---------- Public Pages ----------
+// ---------- Pages ----------
 function homePage() {
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>No.2 Group Media Team</title><link rel="icon" href="${LOGO_URL}" type="image/png"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">${publicStyles()}</head><body>
   ${publicHeader("home")}
@@ -346,14 +250,12 @@ function homePage() {
         <a href="${DISCORD_INVITE}" target="_blank" rel="noopener" class="btn">Join Discord</a>
       </div>
     </section>
-
     <h2 class="section-title">How It Works</h2>
     <div class="grid-3">
       <div class="card"><span class="wing-badge">1. Submit</span><h3 style="margin-top:.7rem;">Editors &amp; Photographers</h3><p>Upload your edited image, select the editor (usually yourself) and photographer, and pick your wing.</p></div>
       <div class="card"><span class="wing-badge">2. Review</span><h3 style="margin-top:.7rem;">Officer Approval</h3><p>Media Officers review submissions for their wing and approve or deny them with reasons.</p></div>
       <div class="card"><span class="wing-badge">3. Upload</span><h3 style="margin-top:.7rem;">Propaganda Upload</h3><p>Approved media enters the Upload Queue. Uploaders send it to the propaganda channel and mark it sent.</p></div>
     </div>
-
     <h2 class="section-title">Our Wings</h2>
     <div class="grid-3">
       <div class="card"><span class="wing-badge">ELW</span><h3 style="margin-top:.7rem;">East Lowlands Wing</h3><p>Photographers and editors supporting ELW propaganda, events and activity.</p></div>
@@ -363,7 +265,6 @@ function homePage() {
   </main>${publicFooter()}</body></html>`;
 }
 
-// ---------- Submit Page ----------
 function submitPage() {
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Submit Media — No.2 Group Media</title><link rel="icon" href="${LOGO_URL}" type="image/png"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">${publicStyles()}</head><body>
   ${publicHeader("submit")}
@@ -381,209 +282,113 @@ function submitPage() {
   ${publicFooter()}
   <script>
   (function(){
-    let teamList = [];
-    let me = null;
-
-    function esc(s) {
-      return String(s == null ? '' : s)
-        .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    let teamList=[],me=null;
+    function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+    function toast(msg,ok){const t=document.createElement('div');t.className='toast show '+(ok?'ok':'err');t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),3200)}
+    function statusBadge(st){
+      if(st==='PENDING_OFFICER')return '<span class="badge badge-warn">Pending Officer</span>';
+      if(st==='PENDING_UPLOAD')return '<span class="badge badge-info">Approved — Awaiting Upload</span>';
+      if(st==='SENT')return '<span class="badge badge-live">Sent</span>';
+      if(st==='DENIED')return '<span class="badge badge-danger">Denied</span>';
+      return '<span class="badge">'+esc(st)+'</span>';
     }
-
-    function toast(msg, ok) {
-      const t = document.createElement('div');
-      t.className = 'toast show ' + (ok ? 'ok' : 'err');
-      t.textContent = msg;
-      document.body.appendChild(t);
-      setTimeout(() => t.remove(), 3200);
-    }
-
-    function statusBadge(st) {
-      if (st === 'PENDING_OFFICER') return '<span class="badge badge-warn">Pending Officer</span>';
-      if (st === 'PENDING_UPLOAD') return '<span class="badge badge-info">Approved — Awaiting Upload</span>';
-      if (st === 'SENT') return '<span class="badge badge-live">Sent</span>';
-      if (st === 'DENIED') return '<span class="badge badge-danger">Denied</span>';
-      return '<span class="badge">' + esc(st) + '</span>';
-    }
-
-    async function loadMySubs() {
-      const el = document.getElementById('mySubs');
-      if (!el) return;
-      try {
-        const r = await fetch('/api/my/submissions', { cache: 'no-store' });
-        const d = await r.json();
-        const list = Array.isArray(d) ? d : [];
-        if (!list.length) {
-          el.innerHTML = '<p style="color:var(--muted);">No submissions yet.</p>';
-          return;
-        }
-        el.innerHTML = list.map(s => {
-          const img = s.media_url
-            ? '<img class="thumb" src="' + esc(s.media_url) + '" onclick="window.open(this.src)">'
-            : '<div class="thumb">NO IMG</div>';
-          let denial = '';
-          if (s.status === 'DENIED') {
-            const reasons = Array.isArray(s.denial_reasons) ? s.denial_reasons : [];
-            const parts = reasons.slice();
-            if (s.denial_custom) parts.push(s.denial_custom);
-            if (parts.length) {
-              denial = '<div style="font-size:.8rem;color:var(--danger);margin-top:.25rem;">Reason: ' + esc(parts.join('; ')) + '</div>';
-            }
+    async function loadMySubs(){
+      const el=document.getElementById('mySubs');if(!el)return;
+      try{
+        const r=await fetch('/api/my/submissions',{cache:'no-store'});
+        const d=await r.json();const list=Array.isArray(d)?d:[];
+        if(!list.length){el.innerHTML='<p style="color:var(--muted);">No submissions yet.</p>';return}
+        el.innerHTML=list.map(s=>{
+          const img=s.media_url?'<img class="thumb" src="'+esc(s.media_url)+'" onclick="window.open(this.src)">':'<div class="thumb">NO IMG</div>';
+          let denial='';
+          if(s.status==='DENIED'){
+            const reasons=Array.isArray(s.denial_reasons)?s.denial_reasons:[];
+            const parts=reasons.slice();if(s.denial_custom)parts.push(s.denial_custom);
+            if(parts.length)denial='<div style="font-size:.8rem;color:var(--danger);margin-top:.25rem;">Reason: '+esc(parts.join('; '))+'</div>';
           }
-          return '<div class="row-item"><div style="display:flex;gap:.75rem;align-items:center;flex:1;min-width:0;">' + img +
-            '<div style="min-width:0;"><div><strong>' + esc(s.title || 'Untitled') + '</strong> <span class="wing-badge">' + esc(s.wing) + '</span> ' + statusBadge(s.status) + '</div>' +
-            '<div style="font-size:.82rem;color:var(--muted);">Editor: ' + esc(s.editor_name || s.editor_id || '—') +
-            ' &bull; Photographer: ' + esc(s.photographer_name || 'N/A') +
-            ' &bull; ' + new Date(s.created_at).toLocaleString('en-GB') + '</div>' + denial + '</div></div></div>';
+          return '<div class="row-item"><div style="display:flex;gap:.75rem;align-items:center;flex:1;min-width:0;">'+img+
+            '<div style="min-width:0;"><div><strong>'+esc(s.title||'Untitled')+'</strong> <span class="wing-badge">'+esc(s.wing)+'</span> '+statusBadge(s.status)+'</div>'+
+            '<div style="font-size:.82rem;color:var(--muted);">Editor: '+esc(s.editor_name||s.editor_id||'—')+' &bull; Photographer: '+esc(s.photographer_name||'N/A')+' &bull; '+new Date(s.created_at).toLocaleString('en-GB')+'</div>'+denial+'</div></div></div>';
         }).join('');
-      } catch (e) {
-        el.innerHTML = '<p style="color:var(--danger);">Failed to load submissions.</p>';
-      }
+      }catch(e){el.innerHTML='<p style="color:var(--danger);">Failed to load submissions.</p>'}
     }
-
-    async function init() {
-      try {
-        const [meRes, teamRes] = await Promise.all([fetch('/api/me'), fetch('/api/team/list')]);
-        me = await meRes.json();
-        const team = await teamRes.json();
-        teamList = Array.isArray(team) ? team : [];
-      } catch (e) {}
-
-      const box = document.getElementById('submitContent');
-
-      if (!me || !me.authenticated) {
-        box.innerHTML = '<h2 style="margin-top:0;">Login Required</h2>' +
-          '<p style="color:var(--muted);">You must be logged in with Discord and on the Media Team to submit media.</p>' +
-          '<a class="btn btn-primary" href="/api/auth/login">Login with Discord</a>';
-        return;
+    async function init(){
+      try{
+        const [meRes,teamRes]=await Promise.all([fetch('/api/me'),fetch('/api/team/list')]);
+        me=await meRes.json();const team=await teamRes.json();teamList=Array.isArray(team)?team:[];
+      }catch(e){}
+      const box=document.getElementById('submitContent');
+      if(!me||!me.authenticated){
+        box.innerHTML='<h2 style="margin-top:0;">Login Required</h2><p style="color:var(--muted);">You must be logged in with Discord and on the Media Team to submit media.</p><a class="btn btn-primary" href="/api/auth/login">Login with Discord</a>';return;
       }
-
-      if (!me.isTeam) {
-        box.innerHTML = '<h2 style="margin-top:0;color:var(--danger);">Not on the Media Team</h2>' +
-          '<p style="color:var(--muted);">Your Discord account is not in the personnel list. Ask a Media Officer or Directorship to add you to the team in the Studio.</p>' +
-          '<a class="btn" href="/">Back to Home</a>';
-        return;
+      if(!me.isTeam){
+        box.innerHTML='<h2 style="margin-top:0;color:var(--danger);">Not on the Media Team</h2><p style="color:var(--muted);">Your Discord account is not in the personnel list. Ask a Media Officer or Directorship to add you to the team in the Studio.</p><a class="btn" href="/">Back to Home</a>';return;
       }
-
-      const p = me.personnel || {};
-      const myRoles = String(p.roles || '').toUpperCase().split(',').map(x => x.trim()).filter(Boolean);
-      const myWings = String(p.wings || '').toUpperCase().split(',').map(x => x.trim()).filter(Boolean);
-
-      const editors = teamList.filter(x => String(x.roles || '').toUpperCase().includes('EDITOR'));
-      const photographers = teamList.filter(x => String(x.roles || '').toUpperCase().includes('PHOTOGRAPHER'));
-
-      const editorOptions = editors.map(e =>
-        '<option value="' + esc(e.discord_id) + '">' + esc(e.name) + (e.discord_id ? ' (' + esc(e.discord_id) + ')' : '') + '</option>'
-      ).join('');
-
-      const photoOptions = '<option value="">N/A</option>' + photographers.map(e =>
-        '<option value="' + esc(e.discord_id) + '">' + esc(e.name) + (e.discord_id ? ' (' + esc(e.discord_id) + ')' : '') + '</option>'
-      ).join('');
-
-      let defaultEditor = '';
-      if (myRoles.includes('EDITOR')) defaultEditor = p.discord_id || me.user.id;
-      else if (editors.some(e => e.discord_id === me.user.id)) defaultEditor = me.user.id;
-
-      let defaultPhoto = '';
-      if (myRoles.includes('PHOTOGRAPHER') && !myRoles.includes('EDITOR')) defaultPhoto = p.discord_id || me.user.id;
-
-      const canAllWings = me.isOfficer || myWings.length === 0;
-      const wingChoices = canAllWings ? ${JSON.stringify(WINGS)} : myWings;
-
-      const wingField = wingChoices.length > 1
-        ? '<div class="field"><label>Submit for which Wing? *</label><select id="sWing">' +
-          wingChoices.map(w => '<option value="' + esc(w) + '">' + esc(w) + '</option>').join('') +
-          '</select></div>'
-        : '<input type="hidden" id="sWing" value="' + esc(wingChoices[0] || 'ELW') + '">';
-
-      box.innerHTML =
-        '<h2 style="margin-top:0;">Submit Media</h2>' +
-        '<p style="color:var(--muted);font-size:.9rem;">Logged in as <strong>' + esc(me.user.globalName || me.user.username) + '</strong>' +
-        ' &bull; Team role: ' + esc(p.roles || 'N/A') +
-        ' &bull; Wing(s): ' + esc(p.wings || 'N/A') + '</p>' +
-        '<div class="field"><label>Title *</label><input type="text" id="sTitle" placeholder="e.g. RAF Parade Edit"></div>' +
-        '<div class="field"><label>Image *</label><input type="file" id="sFile" accept="image/*">' +
-        '<p style="margin:.35rem 0 .35rem;font-size:.8rem;color:var(--muted);">Or paste an image URL below.</p>' +
-        '<input type="url" id="sUrl" placeholder="https://i.ibb.co/..."></div>' +
-        '<div class="grid-2">' +
-          '<div class="field"><label>Who was the Editor? *</label><select id="sEditor"><option value="">-- Select Editor --</option>' + editorOptions + '</select></div>' +
-          '<div class="field"><label>Who was the Photographer?</label><select id="sPhoto">' + photoOptions + '</select></div>' +
-        '</div>' +
-        wingField +
+      const p=me.personnel||{};
+      const myRoles=String(p.roles||'').toUpperCase().split(',').map(x=>x.trim()).filter(Boolean);
+      const myWings=String(p.wings||'').toUpperCase().split(',').map(x=>x.trim()).filter(Boolean);
+      const editors=teamList.filter(x=>String(x.roles||'').toUpperCase().includes('EDITOR'));
+      const photographers=teamList.filter(x=>String(x.roles||'').toUpperCase().includes('PHOTOGRAPHER'));
+      const editorOptions=editors.map(e=>'<option value="'+esc(e.discord_id)+'">'+esc(e.name)+(e.discord_id?' ('+esc(e.discord_id)+')':'')+'</option>').join('');
+      const photoOptions='<option value="">N/A</option>'+photographers.map(e=>'<option value="'+esc(e.discord_id)+'">'+esc(e.name)+(e.discord_id?' ('+esc(e.discord_id)+')':'')+'</option>').join('');
+      let defaultEditor='';
+      if(myRoles.includes('EDITOR'))defaultEditor=p.discord_id||me.user.id;
+      else if(editors.some(e=>e.discord_id===me.user.id))defaultEditor=me.user.id;
+      let defaultPhoto='';
+      if(myRoles.includes('PHOTOGRAPHER')&&!myRoles.includes('EDITOR'))defaultPhoto=p.discord_id||me.user.id;
+      const canAllWings=me.isOfficer||myWings.length===0;
+      const wingChoices=canAllWings?${JSON.stringify(WINGS)}:myWings;
+      const wingField=wingChoices.length>1
+        ?'<div class="field"><label>Submit for which Wing? *</label><select id="sWing">'+wingChoices.map(w=>'<option value="'+esc(w)+'">'+esc(w)+'</option>').join('')+'</select></div>'
+        :'<input type="hidden" id="sWing" value="'+esc(wingChoices[0]||'ELW')+'">';
+      box.innerHTML=
+        '<h2 style="margin-top:0;">Submit Media</h2>'+
+        '<p style="color:var(--muted);font-size:.9rem;">Logged in as <strong>'+esc(me.user.globalName||me.user.username)+'</strong> &bull; Team role: '+esc(p.roles||'N/A')+' &bull; Wing(s): '+esc(p.wings||'N/A')+'</p>'+
+        '<div class="field"><label>Title *</label><input type="text" id="sTitle" placeholder="e.g. RAF Parade Edit"></div>'+
+        '<div class="field"><label>Image *</label><input type="file" id="sFile" accept="image/*"><p style="margin:.35rem 0 .35rem;font-size:.8rem;color:var(--muted);">Or paste an image URL below.</p><input type="url" id="sUrl" placeholder="https://i.ibb.co/..."></div>'+
+        '<div class="grid-2"><div class="field"><label>Who was the Editor? *</label><select id="sEditor"><option value="">-- Select Editor --</option>'+editorOptions+'</select></div>'+
+        '<div class="field"><label>Who was the Photographer?</label><select id="sPhoto">'+photoOptions+'</select></div></div>'+
+        wingField+
         '<button class="btn btn-primary" id="sBtn" onclick="doSubmit()">Submit for Officer Approval</button>';
-
-      if (defaultEditor) {
-        const el = document.getElementById('sEditor');
-        if (el) el.value = defaultEditor;
-      }
-      if (defaultPhoto) {
-        const el = document.getElementById('sPhoto');
-        if (el) el.value = defaultPhoto;
-      }
-
+      if(defaultEditor){const el=document.getElementById('sEditor');if(el)el.value=defaultEditor}
+      if(defaultPhoto){const el=document.getElementById('sPhoto');if(el)el.value=defaultPhoto}
       loadMySubs();
     }
-
-    window.doSubmit = async function() {
-      const title = document.getElementById('sTitle').value.trim();
-      const editorId = document.getElementById('sEditor').value;
-      const photoId = document.getElementById('sPhoto').value;
-      const wing = document.getElementById('sWing').value;
-      const file = document.getElementById('sFile').files[0];
-      const url = document.getElementById('sUrl').value.trim();
-
-      if (!title) return toast('Enter a title', false);
-      if (!editorId) return toast('Select the editor', false);
-      if (!file && !url) return toast('Upload an image or paste a URL', false);
-
-      const btn = document.getElementById('sBtn');
-      btn.disabled = true;
-      btn.textContent = 'Submitting...';
-
-      try {
-        const fd = new FormData();
-        fd.append('title', title);
-        fd.append('editorId', editorId);
-        fd.append('photographerId', photoId || '');
-        fd.append('wing', wing);
-        if (url) fd.append('mediaUrl', url);
-        if (file) fd.append('image', file);
-
-        const res = await fetch('/api/submit', { method: 'POST', body: fd });
-        const data = await res.json();
-        if (!res.ok || data.error) {
-          toast(data.error || 'Submit failed', false);
-        } else {
-          toast('Submitted for officer approval!', true);
-          document.getElementById('sTitle').value = '';
-          document.getElementById('sUrl').value = '';
-          document.getElementById('sFile').value = '';
-          loadMySubs();
-        }
-      } catch (e) {
-        toast('Submit error', false);
-      }
-      btn.disabled = false;
-      btn.textContent = 'Submit for Officer Approval';
+    window.doSubmit=async function(){
+      const title=document.getElementById('sTitle').value.trim();
+      const editorId=document.getElementById('sEditor').value;
+      const photoId=document.getElementById('sPhoto').value;
+      const wing=document.getElementById('sWing').value;
+      const file=document.getElementById('sFile').files[0];
+      const url=document.getElementById('sUrl').value.trim();
+      if(!title)return toast('Enter a title',false);
+      if(!editorId)return toast('Select the editor',false);
+      if(!file&&!url)return toast('Upload an image or paste a URL',false);
+      const btn=document.getElementById('sBtn');btn.disabled=true;btn.textContent='Submitting...';
+      try{
+        const fd=new FormData();fd.append('title',title);fd.append('editorId',editorId);fd.append('photographerId',photoId||'');fd.append('wing',wing);
+        if(url)fd.append('mediaUrl',url);if(file)fd.append('image',file);
+        const res=await fetch('/api/submit',{method:'POST',body:fd});
+        const data=await res.json();
+        if(!res.ok||data.error){toast(data.error||'Submit failed',false)}
+        else{toast('Submitted for officer approval!',true);document.getElementById('sTitle').value='';document.getElementById('sUrl').value='';document.getElementById('sFile').value='';loadMySubs();}
+      }catch(e){toast('Submit error',false)}
+      btn.disabled=false;btn.textContent='Submit for Officer Approval';
     };
-
     init();
   })();
   </script></body></html>`;
 }
 
-// ---------- Staff Login ----------
 function staffLoginPage() {
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Staff Login — No.2 Group Media</title><link rel="icon" href="${LOGO_URL}" type="image/png"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">${publicStyles()}</head><body>${publicHeader("staff")}<main class="wrap" style="flex:1;display:flex;align-items:center;justify-content:center;padding:3rem 1rem;"><div style="max-width:440px;width:100%;background:#fff;border:1px solid var(--border);border-radius:16px;padding:2.5rem 2rem;text-align:center;box-shadow:var(--shadow);"><img src="${LOGO_URL}" alt="Logo" style="height:76px;margin-bottom:1rem;"><h1 style="margin:0 0 .35rem;font-size:1.55rem;">No.2 Group Media — Staff Portal</h1><p style="margin:0 0 1.75rem;color:var(--muted);font-size:.94rem;">Sign in with Discord to verify your No.2 Media server membership and officer / uploader role.</p><a href="/api/auth/login" class="btn btn-primary" style="width:100%;padding:.9rem 1.2rem;font-size:1rem;">Login with Discord</a><p style="margin:1.25rem 0 0;font-size:.82rem;color:var(--muted);">Media Officers, Deputies, Directorship and assigned Uploaders can access the Studio.</p></div></main>${publicFooter()}</body></html>`;
 }
 
-// ---------- Officer / Uploader Studio ----------
 function adminPage(auth) {
   if (!auth.authenticated) return staffLoginPage();
-
   if (!auth.isOfficer && !auth.isUploader) {
     return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Access Restricted</title><link rel="icon" href="${LOGO_URL}" type="image/png">${publicStyles()}</head><body>${publicHeader("staff")}<main class="wrap" style="padding:3rem 1rem;text-align:center;"><div class="card" style="max-width:480px;margin:0 auto;"><h1 style="color:var(--danger);">Access Restricted</h1><p style="color:var(--muted);">You do not have an Officer, Director or Uploader role.</p><div style="display:flex;gap:.6rem;justify-content:center;flex-wrap:wrap;"><a href="/submit" class="btn btn-primary">Submit Media</a><a href="/" class="btn">Back to Home</a></div></div></main>${publicFooter()}</body></html>`;
   }
-
   const isOfficer = auth.isOfficer;
   const isUploader = auth.isUploader;
   const displayName = auth.user.globalName || auth.user.username;
@@ -624,302 +429,172 @@ function adminPage(auth) {
   </main>
   <div class="toast" id="toast"></div>
   <script>
-    let denyTargetId = null;
-    let latestAuth = ${JSON.stringify({ isOfficer: auth.isOfficer, isUploader: auth.isUploader, roles: auth.roles })};
-
-    function esc(s) {
-      return String(s == null ? '' : s)
-        .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    let denyTargetId=null;
+    let latestAuth=${JSON.stringify({ isOfficer: auth.isOfficer, isUploader: auth.isUploader, roles: auth.roles })};
+    function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+    function showToast(msg,ok){const t=document.getElementById('toast');if(!t)return;t.textContent=msg;t.className='toast show '+(ok?'ok':'err');setTimeout(()=>(t.className='toast'),3200)}
+    function statusBadge(st){
+      if(st==='PENDING_OFFICER')return '<span class="badge badge-warn">Pending Officer</span>';
+      if(st==='PENDING_UPLOAD')return '<span class="badge badge-info">Pending Upload</span>';
+      if(st==='SENT')return '<span class="badge badge-live">Sent</span>';
+      if(st==='DENIED')return '<span class="badge badge-danger">Denied</span>';
+      return '<span class="badge">'+esc(st)+'</span>';
     }
-
-    function showToast(msg, ok) {
-      const t = document.getElementById('toast');
-      if (!t) return;
-      t.textContent = msg;
-      t.className = 'toast show ' + (ok ? 'ok' : 'err');
-      setTimeout(() => (t.className = 'toast'), 3200);
-    }
-
-    function statusBadge(st) {
-      if (st === 'PENDING_OFFICER') return '<span class="badge badge-warn">Pending Officer</span>';
-      if (st === 'PENDING_UPLOAD') return '<span class="badge badge-info">Pending Upload</span>';
-      if (st === 'SENT') return '<span class="badge badge-live">Sent</span>';
-      if (st === 'DENIED') return '<span class="badge badge-danger">Denied</span>';
-      return '<span class="badge">' + esc(st) + '</span>';
-    }
-
-    async function forceRoleCheck(silent) {
-      try {
-        const r = await fetch('/api/me?live=1', { cache: 'no-store' });
-        const me = await r.json();
-        latestAuth = me;
-        if (!me.authenticated || (!me.isOfficer && !me.isUploader)) {
-          document.getElementById('revokedOverlay').classList.add('show');
-          return false;
-        }
-        const l = document.getElementById('liveRoleLabel');
-        if (l) l.textContent = me.primaryOfficerLabel || (me.isUploader ? 'Uploader' : 'Member');
-        const c = document.getElementById('lastChecked');
-        if (c) c.textContent = new Date(me.checkedAt).toLocaleTimeString();
+    async function forceRoleCheck(silent){
+      try{
+        const r=await fetch('/api/me?live=1',{cache:'no-store'});
+        const me=await r.json();latestAuth=me;
+        if(!me.authenticated||(!me.isOfficer&&!me.isUploader)){document.getElementById('revokedOverlay').classList.add('show');return false}
+        const l=document.getElementById('liveRoleLabel');if(l)l.textContent=me.primaryOfficerLabel||(me.isUploader?'Uploader':'Member');
+        const c=document.getElementById('lastChecked');if(c)c.textContent=new Date(me.checkedAt).toLocaleTimeString();
         return true;
-      } catch (e) {
-        if (!silent) showToast('Role refresh failed', false);
-        return false;
-      }
+      }catch(e){if(!silent)showToast('Role refresh failed',false);return false}
     }
-
-    setInterval(() => forceRoleCheck(true), 10000);
-    window.addEventListener('focus', () => forceRoleCheck(true));
-
-    function switchTab(name) {
-      ['submissions', 'uploadQueue', 'personnel'].forEach(t => {
-        const p = document.getElementById('panel' + t[0].toUpperCase() + t.slice(1));
-        const b = document.getElementById('tabBtn' + t[0].toUpperCase() + t.slice(1));
-        if (p) p.classList.toggle('active', t === name);
-        if (b) b.classList.toggle('active', t === name);
+    setInterval(()=>forceRoleCheck(true),10000);
+    window.addEventListener('focus',()=>forceRoleCheck(true));
+    function switchTab(name){
+      ['submissions','uploadQueue','personnel'].forEach(t=>{
+        const p=document.getElementById('panel'+t[0].toUpperCase()+t.slice(1));
+        const b=document.getElementById('tabBtn'+t[0].toUpperCase()+t.slice(1));
+        if(p)p.classList.toggle('active',t===name);
+        if(b)b.classList.toggle('active',t===name);
       });
-      if (name === 'submissions') loadSubmissions();
-      if (name === 'uploadQueue') loadUploadQueue();
-      if (name === 'personnel') loadPersonnel();
+      if(name==='submissions')loadSubmissions();
+      if(name==='uploadQueue')loadUploadQueue();
+      if(name==='personnel')loadPersonnel();
     }
-
-    // Submissions
-    async function loadSubmissions() {
-      const el = document.getElementById('submissionsList');
-      if (!el) return;
-      el.innerHTML = '<p style="color:var(--muted);">Loading...</p>';
-      try {
-        const r = await fetch('/api/admin/submissions', { cache: 'no-store' });
-        const d = await r.json();
-        if (!r.ok || d.error) {
-          el.innerHTML = '<p style="color:var(--danger);">' + esc(d.error || 'Failed') + '</p>';
-          return;
-        }
-        const list = Array.isArray(d) ? d : [];
-        if (!list.length) {
-          el.innerHTML = '<p style="color:var(--muted);">No submissions.</p>';
-          return;
-        }
-        el.innerHTML = list.map(s => {
-          const img = s.media_url
-            ? '<img class="thumb" src="' + esc(s.media_url) + '" onclick="window.open(this.src)">'
-            : '<div class="thumb">NO IMG</div>';
-          let denial = '';
-          if (s.status === 'DENIED') {
-            const reasons = Array.isArray(s.denial_reasons) ? s.denial_reasons : [];
-            const parts = reasons.slice();
-            if (s.denial_custom) parts.push(s.denial_custom);
-            if (parts.length) denial = '<div style="font-size:.8rem;color:var(--danger);">Reason: ' + esc(parts.join('; ')) + '</div>';
+    async function loadSubmissions(){
+      const el=document.getElementById('submissionsList');if(!el)return;
+      el.innerHTML='<p style="color:var(--muted);">Loading...</p>';
+      try{
+        const r=await fetch('/api/admin/submissions',{cache:'no-store'});
+        const d=await r.json();
+        if(!r.ok||d.error){el.innerHTML='<p style="color:var(--danger);">'+esc(d.error||'Failed')+'</p>';return}
+        const list=Array.isArray(d)?d:[];
+        if(!list.length){el.innerHTML='<p style="color:var(--muted);">No submissions.</p>';return}
+        el.innerHTML=list.map(s=>{
+          const img=s.media_url?'<img class="thumb" src="'+esc(s.media_url)+'" onclick="window.open(this.src)">':'<div class="thumb">NO IMG</div>';
+          let denial='';
+          if(s.status==='DENIED'){
+            const reasons=Array.isArray(s.denial_reasons)?s.denial_reasons:[];
+            const parts=reasons.slice();if(s.denial_custom)parts.push(s.denial_custom);
+            if(parts.length)denial='<div style="font-size:.8rem;color:var(--danger);">Reason: '+esc(parts.join('; '))+'</div>';
           }
-          const actions = s.status === 'PENDING_OFFICER'
-            ? '<button class="btn btn-ok btn-sm" onclick="approveSubmission(\'' + s.id + '\')">Approve</button>' +
-              '<button class="btn btn-danger btn-sm" onclick="openDeny(\'' + s.id + '\')">Deny</button>'
-            : '';
-          return '<div class="row-item"><div style="display:flex;gap:.75rem;align-items:center;flex:1;min-width:0;">' + img +
-            '<div style="min-width:0;"><div><strong>' + esc(s.title || 'Untitled') + '</strong> <span class="wing-badge">' + esc(s.wing) + '</span> ' + statusBadge(s.status) + '</div>' +
-            '<div style="font-size:.82rem;color:var(--muted);">Submitter: ' + esc(s.submitter_name || s.submitter_discord_id || '—') +
-            ' &bull; Editor: ' + esc(s.editor_name || s.editor_id || '—') +
-            ' &bull; Photographer: ' + esc(s.photographer_name || 'N/A') +
-            ' &bull; ' + (s.created_at ? new Date(s.created_at).toLocaleString('en-GB') : '') + '</div>' + denial + '</div></div>' +
-            '<div style="display:flex;gap:.4rem;flex-wrap:wrap;">' + actions + '</div></div>';
+          const actions=s.status==='PENDING_OFFICER'
+            ?'<button class="btn btn-ok btn-sm" onclick="approveSubmission(\''+s.id+'\')">Approve</button><button class="btn btn-danger btn-sm" onclick="openDeny(\''+s.id+'\')">Deny</button>'
+            :'';
+          return '<div class="row-item"><div style="display:flex;gap:.75rem;align-items:center;flex:1;min-width:0;">'+img+
+            '<div style="min-width:0;"><div><strong>'+esc(s.title||'Untitled')+'</strong> <span class="wing-badge">'+esc(s.wing)+'</span> '+statusBadge(s.status)+'</div>'+
+            '<div style="font-size:.82rem;color:var(--muted);">Submitter: '+esc(s.submitter_name||s.submitter_discord_id||'—')+
+            ' &bull; Editor: '+esc(s.editor_name||s.editor_id||'—')+
+            ' &bull; Photographer: '+esc(s.photographer_name||'N/A')+
+            ' &bull; '+(s.created_at?new Date(s.created_at).toLocaleString('en-GB'):'')+'</div>'+denial+'</div></div>'+
+            '<div style="display:flex;gap:.4rem;flex-wrap:wrap;">'+actions+'</div></div>';
         }).join('');
-      } catch (e) {
-        el.innerHTML = '<p style="color:var(--danger);">Error loading.</p>';
-      }
+      }catch(e){el.innerHTML='<p style="color:var(--danger);">Error loading.</p>'}
     }
-
-    window.approveSubmission = async function(id) {
-      if (!(await forceRoleCheck(true))) return;
-      const r = await fetch('/api/admin/submissions/' + encodeURIComponent(id), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'approve' }),
-      });
-      const d = await r.json();
-      if (!r.ok || d.error) return showToast(d.error || 'Failed', false);
-      showToast('Approved — sent to upload queue', true);
-      loadSubmissions();
+    window.approveSubmission=async function(id){
+      if(!(await forceRoleCheck(true)))return;
+      const r=await fetch('/api/admin/submissions/'+encodeURIComponent(id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'approve'})});
+      const d=await r.json();
+      if(!r.ok||d.error)return showToast(d.error||'Failed',false);
+      showToast('Approved — sent to upload queue',true);loadSubmissions();
     };
-
-    window.openDeny = function(id) {
-      denyTargetId = id;
-      let box = document.getElementById('denyBox');
-      if (!box) {
-        const reasons = [
-          'Spelling/grammar mistakes',
-          'Unrelated to No.2 Group',
-          'Missing No.2 branding/logo',
-          'AI generated without approval',
-          'Low quality graphics / unwanted UI or cursor',
-          'Batch too small (min 2–3 photos)',
-        ];
-        box = document.createElement('div');
-        box.id = 'denyBox';
-        box.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:4000;padding:1rem';
-        box.innerHTML = '<div style="background:#fff;border-radius:14px;padding:1.5rem;max-width:480px;width:100%;">' +
-          '<h3 style="margin-top:0;">Deny Submission</h3>' +
-          '<div id="denyReasons">' +
-          reasons.map((x, i) => '<div class="checkbox-row"><input type="checkbox" id="dr' + i + '" value="' + esc(x) + '"><label for="dr' + i + '">' + esc(x) + '</label></div>').join('') +
-          '</div>' +
-          '<div class="field"><label>Custom reason</label><input type="text" id="denyCustom" placeholder="Optional"></div>' +
-          '<div style="display:flex;gap:.5rem;justify-content:flex-end;">' +
-          '<button class="btn" onclick="closeDeny()">Cancel</button>' +
-          '<button class="btn btn-danger" onclick="confirmDeny()">Deny</button>' +
-          '</div></div>';
+    window.openDeny=function(id){
+      denyTargetId=id;
+      let box=document.getElementById('denyBox');
+      if(!box){
+        const reasons=['Spelling/grammar mistakes','Unrelated to No.2 Group','Missing No.2 branding/logo','AI generated without approval','Low quality graphics / unwanted UI or cursor','Batch too small (min 2–3 photos)'];
+        box=document.createElement('div');
+        box.id='denyBox';
+        box.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:4000;padding:1rem';
+        box.innerHTML='<div style="background:#fff;border-radius:14px;padding:1.5rem;max-width:480px;width:100%;">'+
+          '<h3 style="margin-top:0;">Deny Submission</h3>'+
+          '<div id="denyReasons">'+reasons.map((x,i)=>'<div class="checkbox-row"><input type="checkbox" id="dr'+i+'" value="'+esc(x)+'"><label for="dr'+i+'">'+esc(x)+'</label></div>').join('')+'</div>'+
+          '<div class="field"><label>Custom reason</label><input type="text" id="denyCustom" placeholder="Optional"></div>'+
+          '<div style="display:flex;gap:.5rem;justify-content:flex-end;"><button class="btn" onclick="closeDeny()">Cancel</button><button class="btn btn-danger" onclick="confirmDeny()">Deny</button></div></div>';
         document.body.appendChild(box);
       }
-      for (let i = 0; i < 6; i++) {
-        const el = document.getElementById('dr' + i);
-        if (el) el.checked = false;
-      }
-      const custom = document.getElementById('denyCustom');
-      if (custom) custom.value = '';
-      box.style.display = 'flex';
+      for(let i=0;i<6;i++){const el=document.getElementById('dr'+i);if(el)el.checked=false}
+      const custom=document.getElementById('denyCustom');if(custom)custom.value='';
+      box.style.display='flex';
     };
-
-    window.closeDeny = function() {
-      const b = document.getElementById('denyBox');
-      if (b) b.style.display = 'none';
-      denyTargetId = null;
+    window.closeDeny=function(){const b=document.getElementById('denyBox');if(b)b.style.display='none';denyTargetId=null};
+    window.confirmDeny=async function(){
+      if(!denyTargetId)return;
+      if(!(await forceRoleCheck(true)))return;
+      const reasons=[];
+      for(let i=0;i<6;i++){const el=document.getElementById('dr'+i);if(el&&el.checked)reasons.push(el.value)}
+      const custom=document.getElementById('denyCustom').value.trim();
+      const r=await fetch('/api/admin/submissions/'+encodeURIComponent(denyTargetId),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'deny',denialReasons:reasons,denialCustom:custom})});
+      const d=await r.json();
+      if(!r.ok||d.error)return showToast(d.error||'Failed',false);
+      showToast('Submission denied',true);closeDeny();loadSubmissions();
     };
-
-    window.confirmDeny = async function() {
-      if (!denyTargetId) return;
-      if (!(await forceRoleCheck(true))) return;
-      const reasons = [];
-      for (let i = 0; i < 6; i++) {
-        const el = document.getElementById('dr' + i);
-        if (el && el.checked) reasons.push(el.value);
-      }
-      const custom = document.getElementById('denyCustom').value.trim();
-      const r = await fetch('/api/admin/submissions/' + encodeURIComponent(denyTargetId), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'deny', denialReasons: reasons, denialCustom: custom }),
-      });
-      const d = await r.json();
-      if (!r.ok || d.error) return showToast(d.error || 'Failed', false);
-      showToast('Submission denied', true);
-      closeDeny();
-      loadSubmissions();
-    };
-
-    // Upload queue
-    async function loadUploadQueue() {
-      const el = document.getElementById('uploadQueueList');
-      if (!el) return;
-      el.innerHTML = '<p style="color:var(--muted);">Loading...</p>';
-      try {
-        const r = await fetch('/api/uploader/queue', { cache: 'no-store' });
-        const d = await r.json();
-        if (!r.ok || d.error) {
-          el.innerHTML = '<p style="color:var(--danger);">' + esc(d.error || 'Failed') + '</p>';
-          return;
-        }
-        const list = Array.isArray(d) ? d : [];
-        if (!list.length) {
-          el.innerHTML = '<p style="color:var(--muted);">No approved submissions waiting.</p>';
-          return;
-        }
-        el.innerHTML = list.map(s =>
-          '<div class="row-item"><div style="display:flex;gap:.75rem;align-items:center;flex:1;min-width:0;">' +
-          '<img class="thumb" src="' + esc(s.media_url) + '" onclick="window.open(this.src)">' +
-          '<div style="min-width:0;"><div><strong>' + esc(s.title) + '</strong> <span class="wing-badge">' + esc(s.wing) + '</span></div>' +
-          '<div style="font-size:.82rem;color:var(--muted);">Submitter: ' + esc(s.submitter_name || '—') +
-          ' &bull; Editor: ' + esc(s.editor_name || '—') +
-          ' &bull; Photographer: ' + esc(s.photographer_name || 'N/A') + '</div></div></div>' +
-          '<div style="display:flex;flex-direction:column;gap:.4rem;align-items:flex-end;">' +
-          '<label class="checkbox-row"><input type="checkbox" id="conf' + s.id + '"> I confirm I have sent this to the RAF propaganda channel</label>' +
-          '<button class="btn btn-primary btn-sm" onclick="markSent(\'' + s.id + '\')">Mark as Sent</button>' +
+    async function loadUploadQueue(){
+      const el=document.getElementById('uploadQueueList');if(!el)return;
+      el.innerHTML='<p style="color:var(--muted);">Loading...</p>';
+      try{
+        const r=await fetch('/api/uploader/queue',{cache:'no-store'});
+        const d=await r.json();
+        if(!r.ok||d.error){el.innerHTML='<p style="color:var(--danger);">'+esc(d.error||'Failed')+'</p>';return}
+        const list=Array.isArray(d)?d:[];
+        if(!list.length){el.innerHTML='<p style="color:var(--muted);">No approved submissions waiting.</p>';return}
+        el.innerHTML=list.map(s=>
+          '<div class="row-item"><div style="display:flex;gap:.75rem;align-items:center;flex:1;min-width:0;">'+
+          '<img class="thumb" src="'+esc(s.media_url)+'" onclick="window.open(this.src)">'+
+          '<div style="min-width:0;"><div><strong>'+esc(s.title)+'</strong> <span class="wing-badge">'+esc(s.wing)+'</span></div>'+
+          '<div style="font-size:.82rem;color:var(--muted);">Submitter: '+esc(s.submitter_name||'—')+' &bull; Editor: '+esc(s.editor_name||'—')+' &bull; Photographer: '+esc(s.photographer_name||'N/A')+'</div></div></div>'+
+          '<div style="display:flex;flex-direction:column;gap:.4rem;align-items:flex-end;">'+
+          '<label class="checkbox-row"><input type="checkbox" id="conf'+s.id+'"> I confirm I have sent this to the RAF propaganda channel</label>'+
+          '<button class="btn btn-primary btn-sm" onclick="markSent(\''+s.id+'\')">Mark as Sent</button>'+
           '</div></div>'
         ).join('');
-      } catch (e) {
-        el.innerHTML = '<p style="color:var(--danger);">Error loading.</p>';
-      }
+      }catch(e){el.innerHTML='<p style="color:var(--danger);">Error loading.</p>'}
     }
-
-    window.markSent = async function(id) {
-      if (!(await forceRoleCheck(true))) return;
-      const c = document.getElementById('conf' + id);
-      if (!c || !c.checked) return showToast('Tick the confirmation checkbox first', false);
-      const r = await fetch('/api/uploader/submissions/' + encodeURIComponent(id) + '/sent', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirmed: true }),
-      });
-      const d = await r.json();
-      if (!r.ok || d.error) return showToast(d.error || 'Failed', false);
-      showToast('Marked as sent!', true);
-      loadUploadQueue();
+    window.markSent=async function(id){
+      if(!(await forceRoleCheck(true)))return;
+      const c=document.getElementById('conf'+id);
+      if(!c||!c.checked)return showToast('Tick the confirmation checkbox first',false);
+      const r=await fetch('/api/uploader/submissions/'+encodeURIComponent(id)+'/sent',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmed:true})});
+      const d=await r.json();
+      if(!r.ok||d.error)return showToast(d.error||'Failed',false);
+      showToast('Marked as sent!',true);loadUploadQueue();
     };
-
-    // Personnel
-    async function loadPersonnel() {
-      const el = document.getElementById('personnelList');
-      if (!el) return;
-      el.innerHTML = '<p style="color:var(--muted);">Loading...</p>';
-      try {
-        const r = await fetch('/api/admin/personnel', { cache: 'no-store' });
-        const d = await r.json();
-        if (!r.ok || d.error) {
-          el.innerHTML = '<p style="color:var(--danger);">' + esc(d.error || 'Failed') + '</p>';
-          return;
-        }
-        const list = Array.isArray(d) ? d : [];
-        if (!list.length) {
-          el.innerHTML = '<p style="color:var(--muted);">No personnel.</p>';
-          return;
-        }
-        el.innerHTML = list.map(p =>
-          '<div class="row-item"><div><strong>' + esc(p.name) + '</strong> ' +
-          (p.discord_id ? '<span style="font-size:.78rem;color:var(--muted);">(' + esc(p.discord_id) + ')</span>' : '') +
-          '<div style="font-size:.82rem;color:var(--muted);">Wings: ' + esc(p.wings) +
-          ' &bull; Roles: ' + esc(p.roles) +
-          (p.is_uploader ? ' &bull; Uploader' : '') + '</div></div>' +
-          '<div style="display:flex;gap:.4rem;"><button class="btn btn-danger btn-sm" onclick="deletePersonnel(\'' + p.id + '\')">Remove</button></div></div>'
+    async function loadPersonnel(){
+      const el=document.getElementById('personnelList');if(!el)return;
+      el.innerHTML='<p style="color:var(--muted);">Loading...</p>';
+      try{
+        const r=await fetch('/api/admin/personnel',{cache:'no-store'});
+        const d=await r.json();
+        if(!r.ok||d.error){el.innerHTML='<p style="color:var(--danger);">'+esc(d.error||'Failed')+'</p>';return}
+        const list=Array.isArray(d)?d:[];
+        if(!list.length){el.innerHTML='<p style="color:var(--muted);">No personnel.</p>';return}
+        el.innerHTML=list.map(p=>
+          '<div class="row-item"><div><strong>'+esc(p.name)+'</strong> '+
+          (p.discord_id?'<span style="font-size:.78rem;color:var(--muted);">('+esc(p.discord_id)+')</span>':'')+
+          '<div style="font-size:.82rem;color:var(--muted);">Wings: '+esc(p.wings)+' &bull; Roles: '+esc(p.roles)+(p.is_uploader?' &bull; Uploader':'')+'</div></div>'+
+          '<div style="display:flex;gap:.4rem;"><button class="btn btn-danger btn-sm" onclick="deletePersonnel(\''+p.id+'\')">Remove</button></div></div>'
         ).join('');
-      } catch (e) {
-        el.innerHTML = '<p style="color:var(--danger);">Error loading.</p>';
-      }
+      }catch(e){el.innerHTML='<p style="color:var(--danger);">Error loading.</p>'}
     }
-
-    window.savePersonnel = async function() {
-      if (!(await forceRoleCheck(true))) return;
-      const payload = {
-        name: document.getElementById('pName').value.trim(),
-        discord_id: document.getElementById('pDiscordId').value.trim(),
-        wings: document.getElementById('pWings').value,
-        roles: document.getElementById('pRoles').value,
-        is_uploader: document.getElementById('pUploader').value === 'true',
-      };
-      if (!payload.name) return showToast('Name required', false);
-      const r = await fetch('/api/admin/personnel', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const d = await r.json();
-      if (!r.ok || d.error) return showToast(d.error || 'Failed', false);
-      showToast('Member saved', true);
-      document.getElementById('pName').value = '';
-      document.getElementById('pDiscordId').value = '';
-      loadPersonnel();
+    window.savePersonnel=async function(){
+      if(!(await forceRoleCheck(true)))return;
+      const payload={name:document.getElementById('pName').value.trim(),discord_id:document.getElementById('pDiscordId').value.trim(),wings:document.getElementById('pWings').value,roles:document.getElementById('pRoles').value,is_uploader:document.getElementById('pUploader').value==='true'};
+      if(!payload.name)return showToast('Name required',false);
+      const r=await fetch('/api/admin/personnel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      const d=await r.json();
+      if(!r.ok||d.error)return showToast(d.error||'Failed',false);
+      showToast('Member saved',true);document.getElementById('pName').value='';document.getElementById('pDiscordId').value='';loadPersonnel();
     };
-
-    window.deletePersonnel = async function(id) {
-      if (!(await forceRoleCheck(true))) return;
-      if (!confirm('Remove this member?')) return;
-      const r = await fetch('/api/admin/personnel/' + encodeURIComponent(id), { method: 'DELETE' });
-      if (!r.ok) return showToast('Failed', false);
-      showToast('Removed', true);
-      loadPersonnel();
+    window.deletePersonnel=async function(id){
+      if(!(await forceRoleCheck(true)))return;
+      if(!confirm('Remove this member?'))return;
+      const r=await fetch('/api/admin/personnel/'+encodeURIComponent(id),{method:'DELETE'});
+      if(!r.ok)return showToast('Failed',false);
+      showToast('Removed',true);loadPersonnel();
     };
-
-    // Init
-    if (${JSON.stringify(isOfficer)}) {
-      loadSubmissions();
-      loadPersonnel();
-    }
+    if(${JSON.stringify(isOfficer)}){loadSubmissions();loadPersonnel()}
     loadUploadQueue();
   </script></body></html>`;
 }
@@ -934,11 +609,8 @@ export default {
     const CLIENT_SECRET = env.DISCORD_CLIENT_SECRET;
     const REDIRECT_URI = env.DISCORD_REDIRECT_URI;
 
-    // OAuth login
     if (path === "/api/auth/login") {
-      if (!CLIENT_ID || !REDIRECT_URI) {
-        return new Response("Discord OAuth environment variables are not configured.", { status: 500 });
-      }
+      if (!CLIENT_ID || !REDIRECT_URI) return new Response("Discord OAuth environment variables are not configured.", { status: 500 });
       const state = crypto.randomUUID();
       const authUrl = new URL("https://discord.com/api/oauth2/authorize");
       authUrl.searchParams.set("client_id", CLIENT_ID);
@@ -955,15 +627,12 @@ export default {
       });
     }
 
-    // OAuth callback
     if (path === "/api/auth/callback") {
       const code = url.searchParams.get("code");
       const state = url.searchParams.get("state");
       const savedState = getCookie(request, "no2_oauth_state");
       if (!code) return new Response("Missing code", { status: 400 });
-      if (!state || !savedState || state !== savedState) {
-        return new Response("Invalid OAuth state", { status: 400 });
-      }
+      if (!state || !savedState || state !== savedState) return new Response("Invalid OAuth state", { status: 400 });
 
       const tokenRes = await fetch("https://discord.com/api/oauth2/token", {
         method: "POST",
@@ -979,7 +648,6 @@ export default {
       if (!tokenRes.ok) return new Response("Token exchange failed", { status: 500 });
       const tokenData = await tokenRes.json();
 
-      // Decide destination based on roles/uploader
       let dest = "/submit";
       const guildId = env.GUILD_ID || DEFAULT_GUILD_ID;
       const memberRes = await discordMemberFromToken(tokenData.access_token, guildId);
@@ -987,7 +655,7 @@ export default {
         const roles = memberRes.member.roles || [];
         const u = memberRes.member.user || {};
         const personnel = await getPersonnelByDiscordId(env, u.id);
-        const isOfficer = roles.some((r) => OFFICER_ROLE_IDS.includes(r));
+        const isOfficer = roles.some(r => OFFICER_ROLE_IDS.includes(r));
         const isUploader = !!(personnel && personnel.is_uploader);
         if (isOfficer || isUploader) dest = "/admin";
       }
@@ -1013,27 +681,22 @@ export default {
 
     if (path === "/api/me") return json(await getAuthState(request, env));
 
-    // Team list for dropdowns
     if (path === "/api/team/list" && method === "GET") {
       const res = await sbFetch(env, "personnel?select=id,name,discord_id,wings,roles,is_uploader&order(name.asc)");
       return json(res.ok && Array.isArray(res.data) ? res.data : []);
     }
 
-    // My submissions for submit page
     if (path === "/api/my/submissions" && method === "GET") {
       const auth = await getAuthState(request, env);
       if (!auth.authenticated) return json({ error: "Unauthorized" }, 401);
-      const uid = encodeURIComponent(auth.user.id);
-      const filter = encodeURIComponent(`(submitter_discord_id.eq.${auth.user.id},editor_id.eq.${auth.user.id})`);
-      const res = await sbFetch(env, `submissions?or=${filter}&select=*&order=created_at.desc&limit=25`);
+      const uid = auth.user.id;
+      const res = await sbFetch(env, `submissions?or=(submitter_discord_id.eq.${uid},editor_id.eq.${uid})&select=*&order=created_at.desc&limit=25`);
       return json(res.ok && Array.isArray(res.data) ? res.data : []);
     }
 
-    // Submit media (team only)
     if (path === "/api/submit" && method === "POST") {
       const auth = await getAuthState(request, env);
       if (!auth.authenticated || !auth.isTeam) return json({ error: "Team members only" }, 403);
-
       try {
         const form = await request.formData();
         const title = String(form.get("title") || "").trim();
@@ -1046,38 +709,27 @@ export default {
         if (!title || !editorId || !wing) return json({ error: "Title, Editor and Wing are required" }, 400);
         if (!WINGS.includes(wing)) return json({ error: "Invalid wing" }, 400);
 
-        // Wing permission for non-officers with assigned wings
         if (!auth.isOfficer && auth.personnel) {
           const myWings = splitList(auth.personnel.wings);
-          if (myWings.length && !myWings.includes(wing)) {
-            return json({ error: "You cannot submit for this wing" }, 403);
-          }
+          if (myWings.length && !myWings.includes(wing)) return json({ error: "You cannot submit for this wing" }, 403);
         }
 
-        // Resolve personnel list
         const personnelRes = await sbFetch(env, "personnel?select=*");
         const personnel = personnelRes.ok && Array.isArray(personnelRes.data) ? personnelRes.data : [];
-        const editor = personnel.find((p) => String(p.discord_id) === editorId);
+        const editor = personnel.find(p => String(p.discord_id) === editorId);
         if (!editor) return json({ error: "Editor not found in team list" }, 400);
         if (!splitList(editor.roles).includes("EDITOR") && !auth.isOfficer) {
           return json({ error: "Selected editor does not have the Editor role" }, 400);
         }
 
-        const photographer = photographerId
-          ? personnel.find((p) => String(p.discord_id) === photographerId)
-          : null;
-        if (photographerId && !photographer) {
-          return json({ error: "Photographer not found in team list" }, 400);
-        }
+        const photographer = photographerId ? personnel.find(p => String(p.discord_id) === photographerId) : null;
+        if (photographerId && !photographer) return json({ error: "Photographer not found in team list" }, 400);
 
         if (!mediaUrl && file && typeof file !== "string") {
           const fd = new FormData();
           fd.append("image", file);
           const key = env.IMGBB_API_KEY || DEFAULT_IMGBB_KEY;
-          const up = await fetch(`https://api.imgbb.com/1/upload?key=${key}`, {
-            method: "POST",
-            body: fd,
-          });
+          const up = await fetch(`https://api.imgbb.com/1/upload?key=${key}`, { method: "POST", body: fd });
           const upData = await up.json();
           if (!upData.success) return json({ error: "Image upload failed" }, 500);
           mediaUrl = upData.data.url;
@@ -1108,7 +760,6 @@ export default {
       }
     }
 
-    // Officer: list submissions
     if (path === "/api/admin/submissions" && method === "GET") {
       const check = await requireOfficer(request, env);
       if (!check.ok) return json({ error: "Unauthorized" }, 403);
@@ -1117,37 +768,27 @@ export default {
       let list = Array.isArray(res.data) ? res.data : [];
       if (!check.auth.canSeeAllWings && check.auth.personnel) {
         const wings = splitList(check.auth.personnel.wings);
-        if (wings.length) list = list.filter((s) => wings.includes(String(s.wing || "").toUpperCase()));
+        if (wings.length) list = list.filter(s => wings.includes(String(s.wing || "").toUpperCase()));
       }
       return json(list);
     }
 
-    // Officer: approve / deny
     if (path.startsWith("/api/admin/submissions/") && method === "PUT") {
       const check = await requireOfficer(request, env);
       if (!check.ok) return json({ error: "Unauthorized" }, 403);
-
       const id = decodeURIComponent(path.slice("/api/admin/submissions/".length));
       const body = await request.json().catch(() => ({}));
 
       const subRes = await sbFetch(env, `submissions?id=eq.${encodeURIComponent(id)}&select=*`);
-      if (!subRes.ok || !Array.isArray(subRes.data) || !subRes.data.length) {
-        return json({ error: "Submission not found" }, 404);
-      }
+      if (!subRes.ok || !Array.isArray(subRes.data) || !subRes.data.length) return json({ error: "Submission not found" }, 404);
       const sub = subRes.data[0];
 
       if (!check.auth.canSeeAllWings && check.auth.personnel) {
         const wings = splitList(check.auth.personnel.wings);
-        if (wings.length && !wings.includes(String(sub.wing || "").toUpperCase())) {
-          return json({ error: "You cannot review this wing" }, 403);
-        }
+        if (wings.length && !wings.includes(String(sub.wing || "").toUpperCase())) return json({ error: "You cannot review this wing" }, 403);
       }
 
-      const patch = {
-        approved_by: check.auth.user.username,
-        approved_at: new Date().toISOString(),
-      };
-
+      const patch = { approved_by: check.auth.user.username, approved_at: new Date().toISOString() };
       if (body.action === "approve") {
         patch.status = "PENDING_UPLOAD";
       } else if (body.action === "deny") {
@@ -1167,7 +808,6 @@ export default {
       return json({ ok: true });
     }
 
-    // Uploader queue
     if (path === "/api/uploader/queue" && method === "GET") {
       const check = await requireUploaderOrOfficer(request, env);
       if (!check.ok) return json({ error: "Unauthorized" }, 403);
@@ -1176,34 +816,26 @@ export default {
       let list = Array.isArray(res.data) ? res.data : [];
       if (!check.auth.isOfficer && check.auth.personnel) {
         const wings = splitList(check.auth.personnel.wings);
-        if (wings.length) list = list.filter((s) => wings.includes(String(s.wing || "").toUpperCase()));
+        if (wings.length) list = list.filter(s => wings.includes(String(s.wing || "").toUpperCase()));
       }
       return json(list);
     }
 
-    // Uploader mark sent
     if (path.startsWith("/api/uploader/submissions/") && path.endsWith("/sent") && method === "PUT") {
       const check = await requireUploaderOrOfficer(request, env);
       if (!check.ok) return json({ error: "Unauthorized" }, 403);
-
-      const id = decodeURIComponent(
-        path.slice("/api/uploader/submissions/".length, -"/sent".length)
-      );
+      const id = decodeURIComponent(path.slice("/api/uploader/submissions/".length, -"/sent".length));
       const body = await request.json().catch(() => ({}));
       if (!body.confirmed) return json({ error: "Confirmation required" }, 400);
 
       const subRes = await sbFetch(env, `submissions?id=eq.${encodeURIComponent(id)}&select=*`);
-      if (!subRes.ok || !Array.isArray(subRes.data) || !subRes.data.length) {
-        return json({ error: "Not found" }, 404);
-      }
+      if (!subRes.ok || !Array.isArray(subRes.data) || !subRes.data.length) return json({ error: "Not found" }, 404);
       const sub = subRes.data[0];
       if (sub.status !== "PENDING_UPLOAD") return json({ error: "Not awaiting upload" }, 400);
 
       if (!check.auth.isOfficer && check.auth.personnel) {
         const wings = splitList(check.auth.personnel.wings);
-        if (wings.length && !wings.includes(String(sub.wing || "").toUpperCase())) {
-          return json({ error: "You cannot upload for this wing" }, 403);
-        }
+        if (wings.length && !wings.includes(String(sub.wing || "").toUpperCase())) return json({ error: "You cannot upload for this wing" }, 403);
       }
 
       await sbFetch(env, `submissions?id=eq.${encodeURIComponent(id)}`, {
@@ -1218,7 +850,6 @@ export default {
       return json({ ok: true });
     }
 
-    // Personnel CRUD
     if (path === "/api/admin/personnel" && method === "GET") {
       const check = await requireOfficer(request, env);
       if (!check.ok) return json({ error: "Unauthorized" }, 403);
@@ -1229,5 +860,61 @@ export default {
     if (path === "/api/admin/personnel" && method === "POST") {
       const check = await requireOfficer(request, env);
       if (!check.ok) return json({ error: "Unauthorized" }, 403);
+      const body = await request.json().catch(() => ({}));
+      const name = String(body.name || "").trim();
+      if (!name) return json({ error: "Name required" }, 400);
 
-      const body = await request.json().catch(()
+      const discordId = String(body.discord_id || "").trim() || null;
+      const data = {
+        name,
+        discord_id: discordId,
+        wings: String(body.wings || "ELW").toUpperCase(),
+        roles: String(body.roles || "PHOTOGRAPHER").toUpperCase(),
+        is_uploader: !!body.is_uploader,
+        updated_at: new Date().toISOString(),
+      };
+
+      let existing = null;
+      if (discordId) existing = await getPersonnelByDiscordId(env, discordId);
+
+      if (existing) {
+        const res = await sbFetch(env, `personnel?id=eq.${encodeURIComponent(existing.id)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Prefer: "return=representation" },
+          body: JSON.stringify(data),
+        });
+        if (!res.ok) return json({ error: "Update failed" }, 500);
+        return json({ ok: true, updated: true });
+      }
+
+      const res = await sbFetch(env, "personnel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Prefer: "return=representation" },
+        body: JSON.stringify({ ...data, created_at: new Date().toISOString() }),
+      });
+      if (!res.ok) return json({ error: "Save failed" }, 500);
+      return json({ ok: true });
+    }
+
+    if (path.startsWith("/api/admin/personnel/") && method === "DELETE") {
+      const check = await requireOfficer(request, env);
+      if (!check.ok) return json({ error: "Unauthorized" }, 403);
+      const id = decodeURIComponent(path.slice("/api/admin/personnel/".length));
+      await sbFetch(env, `personnel?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+      return json({ ok: true });
+    }
+
+    if (path === "/") return html(homePage());
+    if (path === "/submit") return html(submitPage());
+    if (path === "/staff" || path === "/login") {
+      const auth = await getAuthState(request, env);
+      return auth.authenticated ? Response.redirect("/admin", 302) : html(staffLoginPage());
+    }
+    if (path === "/admin" || path === "/studio") {
+      const auth = await getAuthState(request, env);
+      return html(adminPage(auth));
+    }
+
+    return new Response("Not Found", { status: 404 });
+  },
+};

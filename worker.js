@@ -325,24 +325,49 @@ function submitPage() {
         box.innerHTML='<h2 style="margin-top:0;color:var(--danger);">Not on the Media Team</h2><p style="color:var(--muted);">Your Discord account is not in the personnel list. Ask a Media Officer or Directorship to add you to the team in the Studio.</p><a class="btn" href="/">Back to Home</a>';return;
       }
       const p=me.personnel||{};
+      const myId=String(me.user.id);
+      const myName=(me.user.globalName||me.user.username||'Member')+' (You)';
       const myRoles=String(p.roles||'').toUpperCase().split(',').map(x=>x.trim()).filter(Boolean);
       const myWings=String(p.wings||'').toUpperCase().split(',').map(x=>x.trim()).filter(Boolean);
-      const editors=teamList.filter(x=>String(x.roles||'').toUpperCase().includes('EDITOR'));
-      const photographers=teamList.filter(x=>String(x.roles||'').toUpperCase().includes('PHOTOGRAPHER'));
-      const editorOptions=editors.map(e=>'<option value="'+esc(e.discord_id)+'">'+esc(e.name)+(e.discord_id?' ('+esc(e.discord_id)+')':'')+'</option>').join('');
-      const photoOptions='<option value="">N/A</option>'+photographers.map(e=>'<option value="'+esc(e.discord_id)+'">'+esc(e.name)+(e.discord_id?' ('+esc(e.discord_id)+')':'')+'</option>').join('');
+
+      const editors=teamList.filter(x=>String(x.roles||'').toUpperCase().includes('EDITOR')&&x.discord_id);
+      const photographers=teamList.filter(x=>String(x.roles||'').toUpperCase().includes('PHOTOGRAPHER')&&x.discord_id);
+
+      const isMeEditor=me.isOfficer||myRoles.includes('EDITOR')||!teamList.length;
+      const isMePhotographer=me.isOfficer||myRoles.includes('PHOTOGRAPHER');
+
+      const editorList=editors.slice();
+      if(isMeEditor&&!editorList.some(e=>String(e.discord_id)===myId)){
+        editorList.unshift({discord_id:myId,name:myName});
+      }
+      const photoList=photographers.slice();
+      if(isMePhotographer&&!photoList.some(e=>String(e.discord_id)===myId)){
+        photoList.unshift({discord_id:myId,name:myName});
+      }
+
+      const editorOptions=editorList.map(e=>'<option value="'+esc(e.discord_id)+'">'+esc(e.name)+(e.discord_id?' ('+esc(e.discord_id)+')':'')+'</option>').join('');
+      const photoOptions='<option value="">N/A</option>'+photoList.map(e=>'<option value="'+esc(e.discord_id)+'">'+esc(e.name)+(e.discord_id?' ('+esc(e.discord_id)+')':'')+'</option>').join('');
+
       let defaultEditor='';
-      if(myRoles.includes('EDITOR'))defaultEditor=p.discord_id||me.user.id;
-      else if(editors.some(e=>e.discord_id===me.user.id))defaultEditor=me.user.id;
+      if(isMeEditor)defaultEditor=myId;
+      else if(editorList.length)defaultEditor=editorList[0].discord_id;
+
       let defaultPhoto='';
-      if(myRoles.includes('PHOTOGRAPHER')&&!myRoles.includes('EDITOR'))defaultPhoto=p.discord_id||me.user.id;
+      if(myRoles.includes('PHOTOGRAPHER')&&!myRoles.includes('EDITOR'))defaultPhoto=myId;
+
       const canAllWings=me.isOfficer||myWings.length===0;
       const wingChoices=canAllWings?${JSON.stringify(WINGS)}:myWings;
       const wingField=wingChoices.length>1
         ?'<div class="field"><label>Submit for which Wing? *</label><select id="sWing">'+wingChoices.map(w=>'<option value="'+esc(w)+'">'+esc(w)+'</option>').join('')+'</select></div>'
         :'<input type="hidden" id="sWing" value="'+esc(wingChoices[0]||'ELW')+'">';
+
+      const rosterNote=(!teamList.length)
+        ?'<div class="info-box" style="margin-bottom:1rem;background:#fef3c7;border-color:#fde68a;">Team roster from Supabase is empty or blocked by RLS, so only your own account is shown. Add members in the Studio → Personnel tab (or set <code>SUPABASE_SERVICE_ROLE_KEY</code> in Cloudflare).</div>'
+        :'';
+
       box.innerHTML=
         '<h2 style="margin-top:0;">Submit Media</h2>'+
+        rosterNote+
         '<p style="color:var(--muted);font-size:.9rem;">Logged in as <strong>'+esc(me.user.globalName||me.user.username)+'</strong> &bull; Team role: '+esc(p.roles||'N/A')+' &bull; Wing(s): '+esc(p.wings||'N/A')+'</p>'+
         '<div class="field"><label>Title *</label><input type="text" id="sTitle" placeholder="e.g. RAF Parade Edit"></div>'+
         '<div class="field"><label>Image *</label><input type="file" id="sFile" accept="image/*"><p style="margin:.35rem 0 .35rem;font-size:.8rem;color:var(--muted);">Or paste an image URL below.</p><input type="url" id="sUrl" placeholder="https://i.ibb.co/..."></div>'+
@@ -350,6 +375,7 @@ function submitPage() {
         '<div class="field"><label>Who was the Photographer?</label><select id="sPhoto">'+photoOptions+'</select></div></div>'+
         wingField+
         '<button class="btn btn-primary" id="sBtn" onclick="doSubmit()">Submit for Officer Approval</button>';
+
       if(defaultEditor){const el=document.getElementById('sEditor');if(el)el.value=defaultEditor}
       if(defaultPhoto){const el=document.getElementById('sPhoto');if(el)el.value=defaultPhoto}
       loadMySubs();
@@ -716,13 +742,19 @@ export default {
 
         const personnelRes = await sbFetch(env, "personnel?select=*");
         const personnel = personnelRes.ok && Array.isArray(personnelRes.data) ? personnelRes.data : [];
-        const editor = personnel.find(p => String(p.discord_id) === editorId);
+
+        const editor = personnel.find(p => String(p.discord_id) === editorId)
+          || (editorId === String(auth.user.id) ? { discord_id: auth.user.id, name: auth.user.globalName || auth.user.username, roles: "EDITOR" } : null);
+
         if (!editor) return json({ error: "Editor not found in team list" }, 400);
-        if (!splitList(editor.roles).includes("EDITOR") && !auth.isOfficer) {
+        if (!splitList(editor.roles).includes("EDITOR") && !auth.isOfficer && editorId !== String(auth.user.id)) {
           return json({ error: "Selected editor does not have the Editor role" }, 400);
         }
 
-        const photographer = photographerId ? personnel.find(p => String(p.discord_id) === photographerId) : null;
+        const photographer = photographerId
+          ? (personnel.find(p => String(p.discord_id) === photographerId)
+             || (photographerId === String(auth.user.id) ? { discord_id: auth.user.id, name: auth.user.globalName || auth.user.username, roles: "PHOTOGRAPHER" } : null))
+          : null;
         if (photographerId && !photographer) return json({ error: "Photographer not found in team list" }, 400);
 
         if (!mediaUrl && file && typeof file !== "string") {

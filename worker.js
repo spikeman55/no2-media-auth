@@ -1,11 +1,10 @@
 // ============================================================
 // NO.2 GROUP MEDIA TEAM — CLOUDFLARE WORKER
-// Discord OAuth + Supabase + ImgBB + Submission/Review/Upload
+// Auth-Gated: Submit Page + Officer / Uploader Page Only
 // ============================================================
 
 const LOGO_URL = "https://i.ibb.co/GfMrmWGY/Media-Team-Logo.png";
 const DEFAULT_GUILD_ID = "1429761088601194518";
-const DISCORD_INVITE = "https://discord.gg/Q9BptUSkMv";
 
 const ROLE_IDS = {
   MEDIA_SUPERVISOR: "1547662200104292402",
@@ -57,6 +56,11 @@ function html(body, status = 200) {
       "Cache-Control": "no-store",
     },
   });
+}
+
+function redirectTo(request, path) {
+  const target = new URL(path, request.url).toString();
+  return new Response(null, { status: 302, headers: { Location: target } });
 }
 
 function esc(s) {
@@ -205,7 +209,6 @@ function publicStyles() {
     .brand{display:flex;align-items:center;gap:.75rem;text-decoration:none}.brand img{height:42px;width:auto;display:block}.brand-text{display:flex;flex-direction:column;line-height:1.15}.brand-title{font-weight:800;font-size:1rem;letter-spacing:.04em;text-transform:uppercase}.brand-sub{font-size:.7rem;font-weight:700;color:var(--brand-dark);letter-spacing:.12em;text-transform:uppercase}
     .nav{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}.nav a{text-decoration:none;font-weight:600;font-size:.92rem;padding:.45rem .8rem;border-radius:8px;color:var(--muted)}.nav a:hover{color:var(--text);background:var(--brand-soft)}.nav a.active{color:var(--brand-deep);background:var(--brand-soft);font-weight:700}
     .btn{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;padding:.7rem 1.3rem;border-radius:9px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-weight:700;font-size:.9rem;text-decoration:none;cursor:pointer}.btn:hover{background:#f1f6fb}.btn-primary{background:var(--brand);border-color:var(--brand);color:#0c2233}.btn-primary:hover{background:var(--brand-dark);color:#fff}.btn-ok{background:var(--ok-soft);border-color:#bbf7d0;color:var(--ok)}.btn-danger{background:var(--danger-soft);border-color:#fecdca;color:var(--danger)}.btn-sm{padding:.4rem .75rem;font-size:.78rem}.btn:disabled{opacity:.4;cursor:not-allowed}
-    .hero{background:linear-gradient(160deg,#fff 0%,var(--brand-soft) 100%);border:1px solid var(--border);border-radius:18px;padding:3rem 2rem;text-align:center;box-shadow:var(--shadow);margin:2rem 0}.hero img{height:82px;margin-bottom:1rem}.hero h1{font-family:Georgia,'Times New Roman',serif;font-size:clamp(2rem,4vw,2.9rem);margin:0 0 .65rem}.hero p{max-width:680px;margin:0 auto 1.5rem;color:var(--muted);font-size:1.02rem}.hero-actions{display:flex;justify-content:center;gap:.8rem;flex-wrap:wrap}
     .section-title{margin:2rem 0 1rem;font-size:1.3rem}.grid-3{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1.2rem}.grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1.2rem}
     .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1.5rem;box-shadow:var(--shadow)}.card h3{margin:0 0 .45rem;font-size:1.05rem}.card p,.card li{color:var(--muted);font-size:.92rem}
     .wing-badge{display:inline-block;padding:.2rem .65rem;border-radius:999px;font-size:.74rem;font-weight:800;background:var(--brand-soft);color:var(--brand-deep);border:1px solid var(--border)}
@@ -216,62 +219,35 @@ function publicStyles() {
     .toast{position:fixed;top:1rem;right:1rem;z-index:3000;padding:.75rem 1.1rem;border-radius:10px;font-weight:700;font-size:.88rem;display:none;max-width:360px}.toast.show{display:block}.toast.ok{background:var(--ok);color:#fff}.toast.err{background:var(--danger);color:#fff}
     .row-item{display:flex;justify-content:space-between;align-items:center;gap:.75rem;padding:.85rem 0;border-bottom:1px solid var(--border);flex-wrap:wrap}.row-item:last-child{border-bottom:none}
     .thumb{width:84px;height:58px;border-radius:6px;object-fit:cover;border:1px solid var(--border);background:var(--brand-soft);display:flex;align-items:center;justify-content:center;font-size:.65rem;font-weight:800;color:var(--brand-deep);flex-shrink:0}
+    .info-box{background:var(--brand-soft);border:1px solid var(--border);border-left:4px solid var(--brand);border-radius:10px;padding:1rem 1.15rem;font-size:.92rem}
   </style>`;
 }
 
-function publicHeader(active) {
+function appHeader(active, auth) {
+  const canOfficer = auth && (auth.isOfficer || auth.isUploader);
   return `<header class="site-header"><div class="wrap header-inner">
-    <a class="brand" href="/"><img src="${LOGO_URL}" alt="Logo"><div class="brand-text"><span class="brand-title">No.2 Group Media</span><span class="brand-sub">Media Team Portal</span></div></a>
+    <a class="brand" href="/submit"><img src="${LOGO_URL}" alt="Logo"><div class="brand-text"><span class="brand-title">No.2 Group Media</span><span class="brand-sub">Team Portal</span></div></a>
     <nav class="nav">
-      <a href="/" class="${active === "home" ? "active" : ""}">Home</a>
       <a href="/submit" class="${active === "submit" ? "active" : ""}">Submit Media</a>
-      <a href="/staff" class="${active === "staff" ? "active" : ""}">Staff Studio</a>
+      ${canOfficer ? `<a href="/admin" class="${active === "officer" ? "active" : ""}">Officer Studio</a>` : ""}
+      <a href="/api/auth/logout" style="color:var(--danger);">Log Out</a>
     </nav>
   </div></header>`;
 }
 
 function publicFooter() {
-  return `<footer class="site-footer"><div class="wrap footer-inner"><span>&copy; ${new Date().getFullYear()} No.2 Group Media Team</span><span>Official Media Team Portal</span></div></footer>
-  <script>document.addEventListener('keydown',function(e){if(e.shiftKey&&(e.key==='A'||e.key==='a')){if(!/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||'')){window.location.href='/staff';}}});</script>`;
+  return `<footer class="site-footer"><div class="wrap footer-inner"><span>&copy; ${new Date().getFullYear()} No.2 Group Media Team</span><span>Authorized Personnel Only</span></div></footer>`;
 }
 
-// ---------- Pages ----------
-function homePage() {
-  return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>No.2 Group Media Team</title><link rel="icon" href="${LOGO_URL}" type="image/png"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">${publicStyles()}</head><body>
-  ${publicHeader("home")}
-  <main class="wrap" style="padding-bottom:3rem;">
-    <section class="hero">
-      <img src="${LOGO_URL}" alt="Logo">
-      <h1>No.2 Group Media Team</h1>
-      <p>Photographers and Editors supporting ELW, JHC and AMW. Submit edited media for officer approval, track your quota status, and help advertise the No.2 Group Division and its squadrons.</p>
-      <div class="hero-actions">
-        <a href="/submit" class="btn btn-primary">Submit Media</a>
-        <a href="/staff" class="btn">Officer / Uploader Studio</a>
-        <a href="${DISCORD_INVITE}" target="_blank" rel="noopener" class="btn">Join Discord</a>
-      </div>
-    </section>
-    <h2 class="section-title">How It Works</h2>
-    <div class="grid-3">
-      <div class="card"><span class="wing-badge">1. Submit</span><h3 style="margin-top:.7rem;">Editors &amp; Photographers</h3><p>Upload your edited image, select the editor (usually yourself) and photographer, and pick your wing.</p></div>
-      <div class="card"><span class="wing-badge">2. Review</span><h3 style="margin-top:.7rem;">Officer Approval</h3><p>Media Officers review submissions for their wing and approve or deny them with reasons.</p></div>
-      <div class="card"><span class="wing-badge">3. Upload</span><h3 style="margin-top:.7rem;">Propaganda Upload</h3><p>Approved media enters the Upload Queue. Uploaders send it to the propaganda channel and mark it sent.</p></div>
-    </div>
-    <h2 class="section-title">Our Wings</h2>
-    <div class="grid-3">
-      <div class="card"><span class="wing-badge">ELW</span><h3 style="margin-top:.7rem;">East Lowlands Wing</h3><p>Photographers and editors supporting ELW propaganda, events and activity.</p></div>
-      <div class="card"><span class="wing-badge">JHC</span><h3 style="margin-top:.7rem;">Junior High Command</h3><p>Media coverage, icons and edits for JHC operations and growth.</p></div>
-      <div class="card"><span class="wing-badge">AMW</span><h3 style="margin-top:.7rem;">Air Mobility Wing</h3><p>Photography and edited media supporting AMW events and propaganda.</p></div>
-    </div>
-  </main>${publicFooter()}</body></html>`;
-}
-
-function submitPage() {
+// ---------- Submit Page ----------
+function submitPage(auth) {
+  const displayName = auth.user.globalName || auth.user.username;
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Submit Media — No.2 Group Media</title><link rel="icon" href="${LOGO_URL}" type="image/png"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">${publicStyles()}</head><body>
-  ${publicHeader("submit")}
+  ${appHeader("submit", auth)}
   <main class="wrap" style="padding-bottom:3rem;max-width:860px;">
     <div style="margin:1.75rem 0 1.25rem;">
       <h1 style="margin:0;font-size:1.75rem;">Submit Media</h1>
-      <p style="margin:.25rem 0 0;color:var(--muted);">Team members only. Your wing and role are auto-detected from the team roster.</p>
+      <p style="margin:.25rem 0 0;color:var(--muted);">Logged in as <strong>${esc(displayName)}</strong>. Team members only.</p>
     </div>
     <div id="submitContent" class="card"><p style="color:var(--muted);">Checking your team record...</p></div>
     <div class="card" style="margin-top:1.25rem;">
@@ -319,10 +295,10 @@ function submitPage() {
       }catch(e){}
       const box=document.getElementById('submitContent');
       if(!me||!me.authenticated){
-        box.innerHTML='<h2 style="margin-top:0;">Login Required</h2><p style="color:var(--muted);">You must be logged in with Discord and on the Media Team to submit media.</p><a class="btn btn-primary" href="/api/auth/login">Login with Discord</a>';return;
+        box.innerHTML='<h2 style="margin-top:0;">Session Expired</h2><p style="color:var(--muted);">Please log in again with Discord.</p><a class="btn btn-primary" href="/api/auth/login">Login with Discord</a>';return;
       }
       if(!me.isTeam){
-        box.innerHTML='<h2 style="margin-top:0;color:var(--danger);">Not on the Media Team</h2><p style="color:var(--muted);">Your Discord account is not in the personnel list. Ask a Media Officer or Directorship to add you to the team in the Studio.</p><a class="btn" href="/">Back to Home</a>';return;
+        box.innerHTML='<h2 style="margin-top:0;color:var(--danger);">Not on the Media Team</h2><p style="color:var(--muted);">Your Discord account is not on the personnel roster. Ask a Media Officer or Directorship to add you in the Studio.</p>';return;
       }
       const p=me.personnel||{};
       const myId=String(me.user.id);
@@ -362,13 +338,13 @@ function submitPage() {
         :'<input type="hidden" id="sWing" value="'+esc(wingChoices[0]||'ELW')+'">';
 
       const rosterNote=(!teamList.length)
-        ?'<div class="info-box" style="margin-bottom:1rem;background:#fef3c7;border-color:#fde68a;">Team roster from Supabase is empty or blocked by RLS, so only your own account is shown. Add members in the Studio → Personnel tab (or set <code>SUPABASE_SERVICE_ROLE_KEY</code> in Cloudflare).</div>'
+        ?'<div class="info-box" style="margin-bottom:1rem;background:#fef3c7;border-color:#fde68a;">Team roster from Supabase is empty or blocked by RLS, so only your own account is shown. Add members in the Studio → Personnel tab.</div>'
         :'';
 
       box.innerHTML=
         '<h2 style="margin-top:0;">Submit Media</h2>'+
         rosterNote+
-        '<p style="color:var(--muted);font-size:.9rem;">Logged in as <strong>'+esc(me.user.globalName||me.user.username)+'</strong> &bull; Team role: '+esc(p.roles||'N/A')+' &bull; Wing(s): '+esc(p.wings||'N/A')+'</p>'+
+        '<p style="color:var(--muted);font-size:.9rem;">Team role: '+esc(p.roles||'N/A')+' &bull; Wing(s): '+esc(p.wings||'N/A')+'</p>'+
         '<div class="field"><label>Title *</label><input type="text" id="sTitle" placeholder="e.g. RAF Parade Edit"></div>'+
         '<div class="field"><label>Image *</label><input type="file" id="sFile" accept="image/*"><p style="margin:.35rem 0 .35rem;font-size:.8rem;color:var(--muted);">Or paste an image URL below.</p><input type="url" id="sUrl" placeholder="https://i.ibb.co/..."></div>'+
         '<div class="grid-2"><div class="field"><label>Who was the Editor? *</label><select id="sEditor"><option value="">-- Select Editor --</option>'+editorOptions+'</select></div>'+
@@ -406,14 +382,10 @@ function submitPage() {
   </script></body></html>`;
 }
 
-function staffLoginPage() {
-  return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Staff Login — No.2 Group Media</title><link rel="icon" href="${LOGO_URL}" type="image/png"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">${publicStyles()}</head><body>${publicHeader("staff")}<main class="wrap" style="flex:1;display:flex;align-items:center;justify-content:center;padding:3rem 1rem;"><div style="max-width:440px;width:100%;background:#fff;border:1px solid var(--border);border-radius:16px;padding:2.5rem 2rem;text-align:center;box-shadow:var(--shadow);"><img src="${LOGO_URL}" alt="Logo" style="height:76px;margin-bottom:1rem;"><h1 style="margin:0 0 .35rem;font-size:1.55rem;">No.2 Group Media — Staff Portal</h1><p style="margin:0 0 1.75rem;color:var(--muted);font-size:.94rem;">Sign in with Discord to verify your No.2 Media server membership and officer / uploader role.</p><a href="/api/auth/login" class="btn btn-primary" style="width:100%;padding:.9rem 1.2rem;font-size:1rem;">Login with Discord</a><p style="margin:1.25rem 0 0;font-size:.82rem;color:var(--muted);">Media Officers, Deputies, Directorship and assigned Uploaders can access the Studio.</p></div></main>${publicFooter()}</body></html>`;
-}
-
+// ---------- Officer / Uploader Page ----------
 function adminPage(auth) {
-  if (!auth.authenticated) return staffLoginPage();
   if (!auth.isOfficer && !auth.isUploader) {
-    return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Access Restricted</title><link rel="icon" href="${LOGO_URL}" type="image/png">${publicStyles()}</head><body>${publicHeader("staff")}<main class="wrap" style="padding:3rem 1rem;text-align:center;"><div class="card" style="max-width:480px;margin:0 auto;"><h1 style="color:var(--danger);">Access Restricted</h1><p style="color:var(--muted);">You do not have an Officer, Director or Uploader role.</p><div style="display:flex;gap:.6rem;justify-content:center;flex-wrap:wrap;"><a href="/submit" class="btn btn-primary">Submit Media</a><a href="/" class="btn">Back to Home</a></div></div></main>${publicFooter()}</body></html>`;
+    return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Access Restricted</title><link rel="icon" href="${LOGO_URL}" type="image/png">${publicStyles()}</head><body>${appHeader("officer", auth)}<main class="wrap" style="padding:3rem 1rem;text-align:center;"><div class="card" style="max-width:480px;margin:0 auto;"><h1 style="color:var(--danger);">Access Restricted</h1><p style="color:var(--muted);">You do not have an Officer, Director, or Uploader role.</p><a href="/submit" class="btn btn-primary">Go to Submit Page</a></div></main>${publicFooter()}</body></html>`;
   }
   const isOfficer = auth.isOfficer;
   const isUploader = auth.isUploader;
@@ -436,8 +408,8 @@ function adminPage(auth) {
     .revoked-overlay{position:fixed;inset:0;z-index:9999;background:rgba(21,35,49,.92);display:none;align-items:center;justify-content:center;padding:2rem}
     .revoked-overlay.show{display:flex}
   </style></head><body>
-  <div class="revoked-overlay" id="revokedOverlay"><div style="max-width:440px;background:#fff;border-radius:16px;padding:2rem;text-align:center;box-shadow:var(--shadow);"><h2 style="margin:0 0 .5rem;color:var(--danger);">Access Revoked</h2><p style="margin:0 0 1.25rem;color:var(--muted);">Your Discord roles no longer allow Studio access.</p><a href="/" class="btn btn-primary">Back to Site</a></div></div>
-  <div class="studio-top"><div class="wrap studio-top-inner"><a class="brand" href="/"><img src="${LOGO_URL}" alt="Logo"><div class="brand-text"><span class="brand-title">No.2 Group Media</span><span class="brand-sub">${isOfficer ? "Officer Studio" : "Uploader Portal"}</span></div></a><div style="display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;"><div class="user-chip"><img src="${avatarUrl}" alt="Avatar"><span>${esc(displayName)}</span></div><button class="btn btn-sm" onclick="forceRoleCheck()">Refresh Roles</button><a href="/submit" class="btn btn-sm">Submit Page</a><a href="/" class="btn btn-sm">View Site</a><a href="/api/auth/logout" class="btn btn-danger btn-sm">Log Out</a></div></div></div>
+  <div class="revoked-overlay" id="revokedOverlay"><div style="max-width:440px;background:#fff;border-radius:16px;padding:2rem;text-align:center;box-shadow:var(--shadow);"><h2 style="margin:0 0 .5rem;color:var(--danger);">Access Revoked</h2><p style="margin:0 0 1.25rem;color:var(--muted);">Your Discord roles no longer allow Studio access.</p><a href="/submit" class="btn btn-primary">Submit Page</a></div></div>
+  <div class="studio-top"><div class="wrap studio-top-inner"><a class="brand" href="/submit"><img src="${LOGO_URL}" alt="Logo"><div class="brand-text"><span class="brand-title">No.2 Group Media</span><span class="brand-sub">${isOfficer ? "Officer Studio" : "Uploader Portal"}</span></div></a><div style="display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;"><div class="user-chip"><img src="${avatarUrl}" alt="Avatar"><span>${esc(displayName)}</span></div><button class="btn btn-sm" onclick="forceRoleCheck()">Refresh Roles</button><a href="/submit" class="btn btn-sm">Submit Page</a><a href="/api/auth/logout" class="btn btn-danger btn-sm">Log Out</a></div></div></div>
   <main class="wrap" style="padding-bottom:4rem;">
     <h1 style="margin:1.5rem 0 .2rem;font-size:1.7rem;">${isOfficer ? "Officer Studio" : "Uploader Portal"}</h1>
     <p style="margin:0;color:var(--muted);font-size:.9rem;">Live Discord role: <strong id="liveRoleLabel">${esc(auth.primaryOfficerLabel || (isUploader ? "Uploader" : "Member"))}</strong> &bull; Checked <span id="lastChecked">${new Date(auth.checkedAt).toLocaleTimeString()}</span></p>
@@ -635,6 +607,7 @@ export default {
     const CLIENT_SECRET = env.DISCORD_CLIENT_SECRET;
     const REDIRECT_URI = env.DISCORD_REDIRECT_URI;
 
+    // OAuth Start
     if (path === "/api/auth/login") {
       if (!CLIENT_ID || !REDIRECT_URI) return new Response("Discord OAuth environment variables are not configured.", { status: 500 });
       const state = crypto.randomUUID();
@@ -653,6 +626,7 @@ export default {
       });
     }
 
+    // OAuth Callback
     if (path === "/api/auth/callback") {
       const code = url.searchParams.get("code");
       const state = url.searchParams.get("state");
@@ -695,11 +669,12 @@ export default {
       });
     }
 
+    // Logout
     if (path === "/api/auth/logout" || path === "/logout") {
       return new Response(null, {
         status: 302,
         headers: {
-          Location: "/",
+          Location: "/api/auth/login",
           "Set-Cookie": "no2_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
         },
       });
@@ -707,7 +682,10 @@ export default {
 
     if (path === "/api/me") return json(await getAuthState(request, env));
 
+    // Secure team list endpoint
     if (path === "/api/team/list" && method === "GET") {
+      const auth = await getAuthState(request, env);
+      if (!auth.authenticated) return json({ error: "Unauthorized" }, 401);
       const res = await sbFetch(env, "personnel?select=id,name,discord_id,wings,roles,is_uploader&order(name.asc)");
       return json(res.ok && Array.isArray(res.data) ? res.data : []);
     }
@@ -936,21 +914,23 @@ export default {
       return json({ ok: true });
     }
 
-    if (path === "/") return html(homePage());
-    if (path === "/submit") return html(submitPage());
-    if (path === "/staff" || path === "/login") {
+    // ---------- Auth-Gated Pages (Submit + Officer only) ----------
+
+    // Submission page routes: / and /submit
+    if (path === "/" || path === "/submit") {
       const auth = await getAuthState(request, env);
-      if (auth.authenticated) {
-        const target = new URL("/admin", request.url).toString();
-        return Response.redirect(target, 302);
-      }
-      return html(staffLoginPage());
+      if (!auth.authenticated) return redirectTo(request, "/api/auth/login");
+      return html(submitPage(auth));
     }
-    if (path === "/admin" || path === "/studio") {
+
+    // Officer / Uploader page routes: /admin, /studio, /staff
+    if (path === "/admin" || path === "/studio" || path === "/staff") {
       const auth = await getAuthState(request, env);
+      if (!auth.authenticated) return redirectTo(request, "/api/auth/login");
       return html(adminPage(auth));
     }
 
-    return new Response("Not Found", { status: 404 });
+    // Fallback: send everyone to login / submit gate
+    return redirectTo(request, "/submit");
   },
 };
